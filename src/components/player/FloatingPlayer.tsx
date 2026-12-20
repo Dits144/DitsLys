@@ -217,8 +217,14 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
       canvasRef.current = canvas;
       videoRef.current = video;
       // The PiP window's own play/pause buttons control this video: forward them to the player.
+      // Browsers can fire a stray pause while the app goes to the background; only treat it as
+      // the listener's pause if the video is still paused a moment later.
       video.addEventListener("pause", () => {
-        if (!syncing.current && stateRef.current.playing && document.pictureInPictureElement === video) stateRef.current.toggle();
+        if (syncing.current) return;
+        window.setTimeout(() => {
+          const v = videoRef.current;
+          if (v && v.paused && stateRef.current.playing && document.pictureInPictureElement === v) stateRef.current.toggle();
+        }, 300);
       });
       video.addEventListener("play", () => {
         if (!syncing.current && !stateRef.current.playing && document.pictureInPictureElement === video) stateRef.current.toggle();

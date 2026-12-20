@@ -319,6 +319,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         events: {
           onReady: (e) => {
             playerReadyRef.current = true;
+            // Let the embedded player autoplay the next song and keep playing in picture-in-picture
+            try {
+              const frame = (e.target as unknown as { getIframe?: () => HTMLIFrameElement }).getIframe?.();
+              frame?.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
+            } catch {
+              // older API without getIframe
+            }
             applyVolume(e.target);
             if (pendingTrackRef.current) {
               const target = pendingTrackRef.current;
@@ -702,12 +709,43 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const onOffline = () => {
       if (currentTrackRef.current) setPlaybackNotice("Offline: lagu berlanjut saat koneksi kembali");
     };
+    /* While the app is hidden (another app open, screen off, floating player showing),
+     * some browsers pause the YouTube iframe on their own. If the listener did not pause
+     * it, retry every 1.2 s, capped at 20 tries per hidden spell so a browser that blocks
+     * background media is not hammered. Any deliberate pause clears wantPlayRef first. */
+    let bgTries = 0;
+    const bgTimer = window.setInterval(() => {
+      if (!document.hidden) {
+        bgTries = 0;
+        return;
+      }
+      const p = playerRef.current;
+      if (!p || !playerReadyRef.current || !currentTrackRef.current || !wantPlayRef.current) return;
+      const state = (p as unknown as { getPlayerState?: () => number }).getPlayerState?.();
+      if (state === 1) {
+        bgTries = 0;
+        return;
+      }
+      if (state === 0 || bgTries >= 20) return; // ended: the queue logic takes over
+      bgTries++;
+      try {
+        p.playVideo();
+      } catch {
+        // player not ready
+      }
+    }, 1200);
+    const onHidden = () => {
+      if (document.hidden) bgTries = 0;
+    };
+    document.addEventListener("visibilitychange", onHidden);
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("pageshow", onVisible);
     window.addEventListener("online", onOnline);
     window.addEventListener("ditslys:online", onOnline);
     window.addEventListener("offline", onOffline);
     return () => {
+      window.clearInterval(bgTimer);
+      document.removeEventListener("visibilitychange", onHidden);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("pageshow", onVisible);
       window.removeEventListener("online", onOnline);
