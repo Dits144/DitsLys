@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronDown, ListMusic, MicVocal, MoreHorizontal, Radio, SlidersHorizontal, X } from "lucide-react";
+import { ChevronDown, ListMusic, MicVocal, MoreHorizontal, PictureInPicture2, Radio, SlidersHorizontal, X } from "lucide-react";
+import { usePip } from "./player/FloatingPlayer";
 import { usePlayer } from "@/context/PlayerContext";
 import { useResource } from "@/lib/api";
 import { useArtworkColor } from "@/lib/color";
@@ -80,8 +81,9 @@ function FullscreenInner({
   onPrev: () => void;
 }) {
   const { currentTrack, lyrics, plainLyrics, setNowPlayingTab } = usePlayer();
-  const { openMenu } = useAppUI();
+  const { openMenu, setKaraokeOpen } = useAppUI();
   const { navigate } = useRouter();
+  const pip = usePip();
   const wide = useMediaQuery("(min-width: 1024px)");
   const hasLyrics = lyrics.length > 0 || Boolean(plainLyrics);
   const [tab, setTab] = useState<SideTab | null>(initialTab);
@@ -147,6 +149,33 @@ function FullscreenInner({
           <div className="fs__top-kind">Sedang diputar</div>
           <div className="fs__top-name">{currentTrack.album || currentTrack.artist}</div>
         </div>
+        {lyrics.length > 0 && (
+          <button className="icon-btn" onClick={() => setKaraokeOpen(true)} aria-label="Mode karaoke" title="Mode karaoke">
+            <MicVocal size={22} />
+          </button>
+        )}
+        {pip.mode !== "none" && (
+          <button
+            className={`icon-btn ${pip.active ? "is-on" : ""}`}
+            onClick={() => {
+              if (pip.active) {
+                pip.close();
+                return;
+              }
+              pip.open();
+              // On phones, step out of the fullscreen view so the floating window takes over.
+              if (!wide) {
+                setNowPlayingTab("song");
+                onClose();
+              }
+            }}
+            aria-pressed={pip.active}
+            aria-label="Pemutar mengambang"
+            title="Pemutar mengambang"
+          >
+            <PictureInPicture2 size={22} />
+          </button>
+        )}
         <button
           className="icon-btn"
           onClick={(e) => openMenu({ kind: "track", track: currentTrack }, wide ? e.currentTarget : null)}

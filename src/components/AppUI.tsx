@@ -31,6 +31,8 @@ interface AppUIValue {
   prompt: (opts: PromptOpts) => Promise<string | null>;
   registerSearchInput: (el: HTMLInputElement | null) => void;
   focusSearch: () => boolean;
+  karaokeOpen: boolean;
+  setKaraokeOpen: (open: boolean) => void;
 }
 
 const AppUIContext = createContext<AppUIValue | null>(null);
@@ -54,8 +56,10 @@ export function AppUIProvider({ children }: { children: React.ReactNode }) {
     rightPanelOpen: false,
     libraryView: "list",
     librarySort: "recent",
+    island: true,
   });
   const [panel, setPanel] = useState<PanelKind | null>(null);
+  const [karaokeOpen, setKaraokeOpen] = useState(false);
   const [menu, setMenu] = useState<AppUIValue["menu"]>(null);
   const [confirmState, setConfirmState] = useState<(ConfirmOpts & { resolve: (v: boolean) => void }) | null>(null);
   const [promptState, setPromptState] = useState<(PromptOpts & { resolve: (v: string | null) => void }) | null>(null);
@@ -148,8 +152,10 @@ export function AppUIProvider({ children }: { children: React.ReactNode }) {
       prompt,
       registerSearchInput,
       focusSearch,
+      karaokeOpen,
+      setKaraokeOpen,
     }),
-    [isMobile, prefs, setPrefs, panel, togglePanel, closePanel, menu, openMenu, closeMenu, confirm, prompt, registerSearchInput, focusSearch]
+    [isMobile, prefs, setPrefs, panel, togglePanel, closePanel, menu, openMenu, closeMenu, confirm, prompt, registerSearchInput, focusSearch, karaokeOpen]
   );
 
   const finishConfirm = (v: boolean) => {

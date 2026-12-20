@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
-import { Loader2, Mic2 } from "lucide-react";
+import { Loader2, Mic2, MicVocal } from "lucide-react";
+import { useAppUI } from "../AppUI";
 import { usePlayer, useProgressSelector } from "@/context/PlayerContext";
 import type { LyricLine } from "@/types/music";
 
@@ -38,7 +39,9 @@ export function LyricsView({ scrollRef }: { scrollRef: React.RefObject<HTMLEleme
     seekTo,
     karaoke,
     toggleKaraoke,
+    lyricsNote,
   } = usePlayer();
+  const { setKaraokeOpen } = useAppUI();
   const active = useActiveLyricIndex();
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const userScrollUntil = useRef(0);
@@ -92,8 +95,13 @@ export function LyricsView({ scrollRef }: { scrollRef: React.RefObject<HTMLEleme
             </button>
           </div>
         )}
-        <button className="chip" aria-pressed={karaoke} onClick={toggleKaraoke}>
-          <Mic2 size={14} aria-hidden /> Karaoke
+        {lyrics.length > 0 && (
+          <button className="chip" onClick={() => setKaraokeOpen(true)}>
+            <MicVocal size={14} aria-hidden /> Mode karaoke
+          </button>
+        )}
+        <button className="chip" aria-pressed={karaoke} onClick={toggleKaraoke} title="Ganti audio ke versi tanpa vokal (jika tersedia)">
+          <Mic2 size={14} aria-hidden /> Tanpa vokal
         </button>
         {lyricsSource !== "none" && !lyricsLoading && (
           <span style={{ fontSize: "var(--fs-12)", color: "var(--text-3)" }}>
@@ -101,6 +109,8 @@ export function LyricsView({ scrollRef }: { scrollRef: React.RefObject<HTMLEleme
           </span>
         )}
       </div>
+
+      {!lyricsLoading && lyricsNote && <p className="lyrics-note">{lyricsNote}</p>}
 
       {lyricsLoading && (
         <div className="state" aria-live="polite">
@@ -117,11 +127,11 @@ export function LyricsView({ scrollRef }: { scrollRef: React.RefObject<HTMLEleme
               ref={(el) => {
                 lineRefs.current[i] = el;
               }}
-              className={`lyric ${i === active ? "is-active" : i < active ? "is-past" : ""}`}
+              className={`lyric ${line.text ? "" : "lyric--gap"} ${i === active ? "is-active" : i < active ? "is-past" : ""}`}
               onClick={() => seekTo(Math.max(0, line.timeSec - lyricOffset))}
               aria-current={i === active ? "true" : undefined}
             >
-              {line.text || "♪"}
+              {line.text || <span aria-label="Bagian instrumental">♪ ♪ ♪</span>}
             </button>
           ))}
         </div>

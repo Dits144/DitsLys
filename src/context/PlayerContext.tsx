@@ -84,6 +84,8 @@ interface PlayerContextValue {
   lyrics: LyricLine[];
   plainLyrics: string | null;
   lyricsSource: string;
+  /** Explains why lyrics are unsynced or may be slightly off. */
+  lyricsNote: string | null;
   lyricsLoading: boolean;
   lyricOffset: number;
   islandToast: string | null;
@@ -239,6 +241,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
   const [lyricsSource, setLyricsSource] = useState<string>("none");
+  const [lyricsNote, setLyricsNote] = useState<string | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricOffset, setLyricOffset] = useState(0);
 
@@ -461,6 +464,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setLyrics(Array.isArray(d.synced) ? d.synced : []);
         setPlainLyrics(d.plain || null);
         setLyricsSource(String(d.source || "none"));
+        setLyricsNote(typeof d.note === "string" ? d.note : null);
       })
       .catch(() => {})
       .finally(() => {
@@ -482,7 +486,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setProgress(d > 0 ? { currentTime: t, duration: d } : { currentTime: t });
       if (d > 0) {
         const ct = currentTrackRef.current;
-        if (ct && !ct.durationSec && lyricsFetchedDurRef.current !== ct.id) {
+        // Use the real length to pick time-synced lyrics; never the karaoke upload's length.
+        if (ct && !ct.durationSec && !karaokeRef.current && lyricsFetchedDurRef.current !== ct.id) {
           lyricsFetchedDurRef.current = ct.id;
           fetchLyricsForTrack(ct, d);
         }
@@ -541,7 +546,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setLyrics([]);
       setPlainLyrics(null);
       setLyricsSource("none");
-      setLyricOffset(0);
+      setLyricsNote(null);
+      setLyricOffset(storage.getLyricOffset(karaokeRef.current ? `${track.id}:k` : track.id));
       lyricsFetchedDurRef.current = track.durationSec ? track.id : "";
       segmentsRef.current = [];
       lastSkippedRef.current = -1;
@@ -577,6 +583,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setPlaybackNotice("Mencari versi karaoke...");
       try {
         const params = new URLSearchParams({ title: track.title, artist: track.artist });
+        const dur = track.durationSec || progressState.duration;
+        if (dur > 0) params.set("duration", String(Math.round(dur)));
         const res = await fetch(`/api/karaoke?${params.toString()}`);
         const data = await res.json();
         const ids: string[] = Array.isArray(data.videoIds) ? data.videoIds : [];
@@ -587,7 +595,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           p.loadVideoById(first, Math.max(0, Math.floor(startAt)));
           p.playVideo?.();
           setPlaybackNotice(null);
-          showIslandToast("Mode karaoke aktif");
+          setLyricOffset(storage.getLyricOffset(`${track.id}:k`));
+          showIslandToast("Audio tanpa vokal aktif");
           return;
         }
       } catch {
@@ -598,7 +607,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setKaraoke(false);
       storage.setBool("karaoke", false);
       setPlaybackNotice(null);
-      showIslandToast("Versi karaoke tidak ditemukan");
+      showIslandToast("Versi tanpa vokal tidak ditemukan untuk lagu ini");
     },
     [showIslandToast]
   );
@@ -926,6 +935,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       p.loadVideoById(track.id, Math.floor(at));
       p.playVideo?.();
+      setLyricOffset(storage.getLyricOffset(track.id));
       showIslandToast("Vokal asli aktif");
     }
   }, [loadKaraokeSource, showIslandToast]);
@@ -952,11 +962,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [showIslandToast]
   );
 
+  const offsetKey = () => {
+    const t = currentTrackRef.current;
+    return t ? (karaokeRef.current ? `${t.id}:k` : t.id) : "";
+  };
   const adjustLyricOffset = useCallback((delta: number) => {
-    setLyricOffset((prev) => Math.round((prev + delta) * 10) / 10);
+    setLyricOffset((prev) => {
+      const next = Math.round((prev + delta) * 10) / 10;
+      const k = offsetKey();
+      if (k) storage.setLyricOffset(k, next);
+      return next;
+    });
   }, []);
 
-  const resetLyricOffset = useCallback(() => setLyricOffset(0), []);
+  const resetLyricOffset = useCallback(() => {
+    const k = offsetKey();
+    if (k) storage.setLyricOffset(k, 0);
+    setLyricOffset(0);
+  }, []);
 
   const isFavorite = useCallback(
     (id: string) => favorites.some((t) => t.id === id),
@@ -1088,6 +1111,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       lyrics,
       plainLyrics,
       lyricsSource,
+      lyricsNote,
       lyricsLoading,
       lyricOffset,
       islandToast,
@@ -1141,7 +1165,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       toggleMute,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentTrack, isPlaying, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, volume, muted, seekBy, setVolume, toggleMute]
+    [currentTrack, isPlaying, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, volume, muted, seekBy, setVolume, toggleMute]
   );
 
   return (

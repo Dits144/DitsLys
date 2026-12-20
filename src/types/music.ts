@@ -26,15 +26,25 @@ export interface Shelf {
   items: ShelfItem[];
 }
 
-export interface LyricLine {
+export interface LyricWord {
   timeSec: number;
   text: string;
+}
+
+export interface LyricLine {
+  timeSec: number;
+  /** Empty string = instrumental gap (no one is singing). */
+  text: string;
+  /** Word timings when the source has them (enhanced LRC); used by karaoke mode. */
+  words?: LyricWord[];
 }
 
 export interface LyricsResponse {
   synced: LyricLine[];
   plain: string | null;
   source: string;
+  /** Set when lyrics were found but couldn't be time-synced to this recording. */
+  note?: string;
 }
 
 export interface SponsorSegment {

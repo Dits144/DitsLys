@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_APP_VERSION: appVersion,
   },
+  async redirects() {
+    // Shareable link: ditslys.vercel.app/download
+    return [{ source: "/download", destination: "/?v=download", permanent: false }];
+  },
   async headers() {
     return [
       {

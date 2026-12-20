@@ -14,6 +14,7 @@ const KEYS = {
   hqMode: "ditslys_hq_v1",
   volume: "ditslys_volume_v1",
   ui: "ditslys_ui_v1",
+  lyricOffsets: "ditslys_lyric_offsets_v1",
 };
 
 export interface UiPrefs {
@@ -21,6 +22,8 @@ export interface UiPrefs {
   rightPanelOpen: boolean;
   libraryView: "list" | "grid";
   librarySort: "recent" | "alpha";
+  /** In-app Dynamic Island on phones. */
+  island: boolean;
 }
 
 const DEFAULT_UI: UiPrefs = {
@@ -28,6 +31,7 @@ const DEFAULT_UI: UiPrefs = {
   rightPanelOpen: false,
   libraryView: "list",
   librarySort: "recent",
+  island: true,
 };
 
 export interface SavedCollection {
@@ -142,6 +146,21 @@ export const storage = {
     return { volume: vol, muted: Boolean(v.muted) };
   },
   setVolume: (volume: number, muted: boolean) => writeJson(KEYS.volume, { volume, muted }),
+
+  /** Per-track lyric sync correction (seconds). Karaoke sources use "<id>:k". */
+  getLyricOffset: (key: string): number => {
+    const map = readJson<Record<string, number>>(KEYS.lyricOffsets, {});
+    const v = map[key];
+    return typeof v === "number" && Number.isFinite(v) ? v : 0;
+  },
+  setLyricOffset: (key: string, value: number) => {
+    const map = readJson<Record<string, number>>(KEYS.lyricOffsets, {});
+    if (value === 0) delete map[key];
+    else map[key] = value;
+    const keys = Object.keys(map);
+    if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete map[k];
+    writeJson(KEYS.lyricOffsets, map);
+  },
 
   getUi: (): UiPrefs => ({ ...DEFAULT_UI, ...readJson<Partial<UiPrefs>>(KEYS.ui, {}) }),
   setUi: (prefs: UiPrefs) => writeJson(KEYS.ui, prefs),

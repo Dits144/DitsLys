@@ -30,8 +30,12 @@ interface PwaValue {
   applyUpdate: () => void;
   guideOpen: boolean;
   setGuideOpen: (open: boolean) => void;
+  guideTab: GuideTab | null;
+  openGuide: (tab?: GuideTab) => void;
   swActive: boolean;
 }
+
+export type GuideTab = "ios" | "android" | "desktop";
 
 const PwaContext = createContext<PwaValue | null>(null);
 
@@ -81,7 +85,16 @@ export function PwaProvider({
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [waiting, setWaiting] = useState<ServiceWorker | null>(null);
-  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideOpen, setGuideOpenState] = useState(false);
+  const [guideTab, setGuideTab] = useState<GuideTab | null>(null);
+  const setGuideOpen = useCallback((open: boolean) => {
+    setGuideOpenState(open);
+    if (!open) setGuideTab(null);
+  }, []);
+  const openGuide = useCallback((tab?: GuideTab) => {
+    setGuideTab(tab ?? null);
+    setGuideOpenState(true);
+  }, []);
   const [swActive, setSwActive] = useState(false);
   const userRequestedReload = useRef(false);
   const busyRef = useRef(isBusy);
@@ -269,9 +282,11 @@ export function PwaProvider({
       applyUpdate,
       guideOpen,
       setGuideOpen,
+      guideTab,
+      openGuide,
       swActive,
     }),
-    [platform, isStandalone, online, installEvent, promptInstall, installed, waiting, applyUpdate, guideOpen, swActive]
+    [platform, isStandalone, online, installEvent, promptInstall, installed, waiting, applyUpdate, guideOpen, setGuideOpen, guideTab, openGuide, swActive]
   );
 
   return <PwaContext.Provider value={value}>{children}</PwaContext.Provider>;

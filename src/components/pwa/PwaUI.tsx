@@ -8,7 +8,7 @@ import { usePwa } from "./PwaProvider";
 
 /* ---------------- Install guide ---------------- */
 
-type GuideTab = "ios" | "android";
+import type { GuideTab } from "./PwaProvider";
 
 function Step({ n, children }: { n: number; children: React.ReactNode }) {
   return (
@@ -22,12 +22,12 @@ function Step({ n, children }: { n: number; children: React.ReactNode }) {
 }
 
 export function InstallGuide() {
-  const { guideOpen, setGuideOpen, platform, canPromptInstall, promptInstall, isStandalone } = usePwa();
+  const { guideOpen, setGuideOpen, guideTab, platform, canPromptInstall, promptInstall, isStandalone } = usePwa();
   const [tab, setTab] = useState<GuideTab>("ios");
 
   useEffect(() => {
-    if (guideOpen) setTab(platform.os === "android" ? "android" : "ios");
-  }, [guideOpen, platform.os]);
+    if (guideOpen) setTab(guideTab ?? (platform.os === "android" ? "android" : platform.os === "ios" ? "ios" : "desktop"));
+  }, [guideOpen, guideTab, platform.os]);
 
   if (!guideOpen) return null;
   const close = () => setGuideOpen(false);
@@ -55,9 +55,38 @@ export function InstallGuide() {
         <button role="tab" className="chip" aria-selected={tab === "android"} onClick={() => setTab("android")}>
           Android
         </button>
+        <button role="tab" className="chip" aria-selected={tab === "desktop"} onClick={() => setTab("desktop")}>
+          Komputer
+        </button>
       </div>
 
-      {tab === "ios" ? (
+      {tab === "desktop" ? (
+        <div role="tabpanel">
+          {canPromptInstall && platform.os === "other" && (
+            <button
+              className="btn btn--primary"
+              style={{ marginBottom: 16 }}
+              onClick={async () => {
+                if ((await promptInstall()) === "accepted") close();
+              }}
+            >
+              <Download size={18} aria-hidden /> Pasang sekarang
+            </button>
+          )}
+          <ol className="guide__steps">
+            <Step n={1}>
+              Buka DitsLys di <strong>Chrome</strong> atau <strong>Edge</strong> (Windows, macOS, Linux, ChromeOS).
+            </Step>
+            <Step n={2}>
+              Klik ikon pasang <SquarePlus size={16} className="guide__icon" aria-hidden /> di ujung kanan bilah alamat. Atau lewat menu:
+              Chrome <strong>⋮ → Transmisikan, simpan, dan bagikan → Instal halaman sebagai aplikasi</strong>; Edge{" "}
+              <strong>⋯ → Aplikasi → Instal situs ini sebagai aplikasi</strong>.
+            </Step>
+            <Step n={3}>DitsLys muncul di menu Start / Launchpad dan bisa disematkan ke taskbar atau Dock.</Step>
+          </ol>
+          <p className="guide__note">Di Safari macOS: menu <strong>File → Tambahkan ke Dock</strong>.</p>
+        </div>
+      ) : tab === "ios" ? (
         <div role="tabpanel">
           {iosNotSafari && (
             <p className="guide__note">

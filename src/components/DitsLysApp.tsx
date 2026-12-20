@@ -24,10 +24,14 @@ import { LikedView, PlaylistView, RecentView } from "./views/LocalViews";
 import { SHORTCUTS } from "./views/ProfileView";
 import { PwaProvider } from "./pwa/PwaProvider";
 import { InstallGuide, NetworkStatus, UpdatePrompt } from "./pwa/PwaUI";
+import { DynamicIsland } from "./player/DynamicIsland";
+import { PipProvider } from "./player/FloatingPlayer";
+import { KaraokeMode } from "./player/KaraokeMode";
 
 // Code-split: these aren't needed for the first paint.
 const FullscreenPlayer = dynamic(() => import("./NowPlayingModal").then((m) => m.FullscreenPlayer), { ssr: false });
 const ProfileView = dynamic(() => import("./views/ProfileView").then((m) => m.ProfileView), { ssr: false });
+const DownloadView = dynamic(() => import("./views/DownloadView").then((m) => m.DownloadView), { ssr: false });
 const ChartsView = dynamic(() => import("./views/ChartsView").then((m) => m.ChartsView), { ssr: false });
 
 export function DitsLysApp() {
@@ -40,7 +44,9 @@ export function DitsLysApp() {
       <RouterProvider>
         <AppUIProvider>
           <PageMetaProvider>
-            <Shell />
+            <PipProvider>
+              <Shell />
+            </PipProvider>
           </PageMetaProvider>
         </AppUIProvider>
       </RouterProvider>
@@ -66,6 +72,8 @@ function Routes({ onShortcuts }: { onShortcuts: () => void }) {
       return <ChartsView />;
     case "profile":
       return <ProfileView onShortcuts={onShortcuts} />;
+    case "download":
+      return <DownloadView />;
     case "browse":
       return <BrowseView key={view.id} id={view.id} />;
     case "playlist":
@@ -74,7 +82,10 @@ function Routes({ onShortcuts }: { onShortcuts: () => void }) {
 }
 
 function Toasts() {
-  const { islandToast } = usePlayer();
+  const { islandToast, nowPlayingOpen } = usePlayer();
+  const { isMobile, prefs } = useAppUI();
+  // On phones the Dynamic Island shows confirmations instead.
+  if (isMobile && prefs.island && !nowPlayingOpen) return null;
   return (
     <div className="toasts" role="status" aria-live="polite">
       {islandToast && (
@@ -296,7 +307,9 @@ function Shell() {
 
       <MiniPlayer />
       <MobileNav />
+      <DynamicIsland />
       <FullscreenPlayer />
+      <KaraokeMode />
       <ContextMenu />
       <Toasts />
       <UpdatePrompt />

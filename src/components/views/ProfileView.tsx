@@ -18,7 +18,7 @@ const EMPTY: PlayStats = { totalPlays: 0, minutesListened: 0, trackCounts: {}, a
 export function ProfileView({ onShortcuts }: { onShortcuts: () => void }) {
   const { history, favorites, theme, toggleTheme, refreshLibrary, showIslandToast } = usePlayer();
   const { navigate } = useRouter();
-  const { confirm, isMobile } = useAppUI();
+  const { confirm, isMobile, prefs, setPrefs } = useAppUI();
   const pwa = usePwa();
   const [stats, setStats] = useState<PlayStats>(EMPTY);
   const [importOpen, setImportOpen] = useState(false);
@@ -152,14 +152,8 @@ export function ProfileView({ onShortcuts }: { onShortcuts: () => void }) {
                 : "Buka layar penuh dari ikon di HP atau komputer, tanpa bilah browser."
             }
             control={
-              <button
-                className="btn btn--outline btn--sm"
-                onClick={async () => {
-                  if (pwa.canPromptInstall && (await pwa.promptInstall()) !== "unavailable") return;
-                  pwa.setGuideOpen(true);
-                }}
-              >
-                <Smartphone size={16} aria-hidden /> {pwa.isStandalone ? "Panduan" : "Pasang"}
+              <button className="btn btn--outline btn--sm" onClick={() => navigate({ name: "download" })}>
+                <Smartphone size={16} aria-hidden /> {pwa.isStandalone ? "Perangkat lain" : "Pasang"}
               </button>
             }
           />
@@ -188,6 +182,11 @@ export function ProfileView({ onShortcuts }: { onShortcuts: () => void }) {
             title="Tema gelap"
             desc="Matikan untuk memakai tema terang"
             control={<Switch checked={theme === "dark"} onChange={toggleTheme} label="Tema gelap" />}
+          />
+          <Setting
+            title="Dynamic Island"
+            desc="Pulau pemutar di atas layar HP: ketuk untuk kontrol, juga menampilkan konfirmasi singkat"
+            control={<Switch checked={prefs.island} onChange={() => setPrefs({ island: !prefs.island })} label="Dynamic Island" />}
           />
           {!isMobile && (
             <Setting

@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { ListMusic, Maximize2, MicVocal, PanelRight } from "lucide-react";
+import { ListMusic, Maximize2, MicVocal, PanelRight, PictureInPicture2 } from "lucide-react";
+import { usePip } from "./FloatingPlayer";
 import { usePlayer } from "@/context/PlayerContext";
 import { useRouter } from "@/lib/router";
 import { useAppUI } from "../AppUI";
@@ -22,6 +23,7 @@ export function PlayerBar() {
   const { currentTrack, playbackNotice, setNowPlayingOpen } = usePlayer();
   const { panel, togglePanel } = useAppUI();
   const { navigate } = useRouter();
+  const pip = usePip();
 
   return (
     <footer className="playerbar" aria-label="Pemutar musik">
@@ -106,6 +108,18 @@ export function PlayerBar() {
           <PanelRight size={18} />
         </button>
         <VolumeControl />
+        {pip.mode !== "none" && (
+          <button
+            className={`icon-btn icon-dot ${pip.active ? "is-on" : ""}`}
+            onClick={() => (pip.active ? pip.close() : pip.open())}
+            aria-pressed={pip.active}
+            disabled={!currentTrack}
+            aria-label="Pemutar mengambang"
+            title="Pemutar mengambang"
+          >
+            <PictureInPicture2 size={18} />
+          </button>
+        )}
         <button
           className="icon-btn"
           onClick={() => setNowPlayingOpen(true)}
