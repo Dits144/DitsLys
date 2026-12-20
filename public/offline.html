@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0e0f12" />
+    <title>Offline · DitsLys</title>
+    <link rel="icon" href="/icons/favicon-32.png" />
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: #0e121d; color: #f3f3f4;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+      main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 16px; padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px); text-align: center; }
+      img { width: 72px; height: 72px; border-radius: 16px; }
+      h1 { font-size: 1.5rem; margin: 8px 0 0; letter-spacing: -0.02em; }
+      p { margin: 0; color: #a8aab2; max-width: 34ch; line-height: 1.5; }
+      button { margin-top: 8px; min-height: 44px; padding: 0 24px; border: 0; border-radius: 999px;
+        background: #ff7a59; color: #1d0d07; font: inherit; font-weight: 700; cursor: pointer; }
+      button:focus-visible { outline: 2px solid #ff7a59; outline-offset: 3px; }
+      .status { font-size: 0.8125rem; color: #8a8c94; min-height: 1.2em; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="/icons/icon-192.png" alt="" width="72" height="72" />
+      <h1>Kamu sedang offline</h1>
+      <p>DitsLys butuh internet untuk memuat dan memutar musik. Halaman ini akan terbuka lagi otomatis begitu koneksi kembali.</p>
+      <button type="button" id="retry">Coba lagi</button>
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+    </main>
+    <script>
+      var status = document.getElementById("status");
+      function go() { location.replace("/"); }
+      document.getElementById("retry").addEventListener("click", function () {
+        if (navigator.onLine) go(); else status.textContent = "Masih belum ada koneksi.";
+      });
+      window.addEventListener("online", function () { status.textContent = "Koneksi kembali, memuat…"; setTimeout(go, 400); });
+    </script>
+  </body>
+</html>

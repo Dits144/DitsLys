@@ -1,0 +1,109 @@
+{
+  "id": "/",
+  "name": "DitsLys",
+  "short_name": "DitsLys",
+  "description": "Streaming musik dengan lirik tersinkron, playlist, dan antrean pintar.",
+  "lang": "id",
+  "dir": "ltr",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": [
+    "standalone"
+  ],
+  "orientation": "any",
+  "background_color": "#0e121d",
+  "theme_color": "#0e0f12",
+  "categories": [
+    "music",
+    "entertainment"
+  ],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Cari",
+      "short_name": "Cari",
+      "url": "/?v=search&source=shortcut",
+      "icons": [
+        {
+          "src": "/icons/shortcut-search.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Lagu yang Disukai",
+      "short_name": "Disukai",
+      "url": "/?v=liked&source=shortcut",
+      "icons": [
+        {
+          "src": "/icons/shortcut-heart.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Koleksi Kamu",
+      "short_name": "Koleksi",
+      "url": "/?v=library&source=shortcut",
+      "icons": [
+        {
+          "src": "/icons/shortcut-library.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshots/mobile-home.jpg",
+      "sizes": "780x1688",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Beranda dengan akses cepat dan mix"
+    },
+    {
+      "src": "/screenshots/mobile-player.jpg",
+      "sizes": "780x1688",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Pemutar layar penuh dengan lirik"
+    },
+    {
+      "src": "/screenshots/desktop-home.jpg",
+      "sizes": "1440x900",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Tampilan desktop"
+    }
+  ]
+}
