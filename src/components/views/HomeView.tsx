@@ -5,7 +5,6 @@ import { Heart } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { useResource } from "@/lib/api";
 import { greeting } from "@/lib/music";
-import { nextUrl } from "@/lib/source";
 import { useRouter } from "@/lib/router";
 import type { Shelf, Track } from "@/types/music";
 import { useAppUI } from "../AppUI";
@@ -105,10 +104,9 @@ export function HomeView() {
 
   const home = useResource<{ shelves: Shelf[] }>("/api/home", 10 * 60_000);
   const charts = useResource<{ shelves: Shelf[] }>("/api/charts", 30 * 60_000);
-  const free = useResource<{ tracks: Track[] }>("/api/audius?mode=trending", 30 * 60_000);
   const seed = history[0];
   const mix = useResource<{ tracks: Track[] }>(
-    seed ? nextUrl(seed.id) : null,
+    seed ? `/api/next?videoId=${encodeURIComponent(seed.id)}` : null,
     15 * 60_000
   );
   const mixTracks = useMemo(() => (mix.data?.tracks || []).filter((t) => t.id !== seed?.id).slice(0, 20), [mix.data, seed?.id]);
@@ -142,21 +140,6 @@ export function HomeView() {
           }
         >
           <TrackCards tracks={history.slice(0, 20)} />
-        </MusicSection>
-      )}
-
-      {free.loading && !free.data && <RailSkeleton withSub />}
-      {free.data && free.data.tracks.length > 0 && (
-        <MusicSection
-          title="Tetap jalan di latar belakang"
-          subtitle="Lagu dari Audius yang bisa terus diputar saat layar dikunci"
-          action={
-            <button className="link-btn" onClick={() => navigate({ name: "background" })}>
-              Lihat semua
-            </button>
-          }
-        >
-          <TrackCards tracks={free.data.tracks.slice(0, 20)} />
         </MusicSection>
       )}
 

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Clock3, Download, Headphones, Heart, Home, Library, PanelLeftClose, PanelLeftOpen, Plus, Search, TrendingUp } from "lucide-react";
+import { Clock3, Download, Heart, Home, Library, PanelLeftClose, PanelLeftOpen, Plus, Search, TrendingUp } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { useRouter, type View } from "@/lib/router";
 import { useAppUI } from "../AppUI";
@@ -78,7 +78,6 @@ export function Sidebar() {
     { view: { name: "home" }, label: "Beranda", Icon: Home },
     { view: { name: "search" }, label: "Cari", Icon: Search },
     { view: { name: "charts" }, label: "Tangga lagu", Icon: TrendingUp },
-    { view: { name: "background" }, label: "Putar di latar", Icon: Headphones },
     { view: { name: "download" }, label: "Unduh aplikasi", Icon: Download },
   ];
 

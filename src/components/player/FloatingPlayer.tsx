@@ -4,7 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { Heart, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { formatTime, getProgressSnapshot, usePlayer, useProgressSelector } from "@/context/PlayerContext";
-import type { Track } from "@/types/music";
+import type { LyricLine, Track } from "@/types/music";
 
 /**
  * Floating player ("picture-in-picture").
@@ -16,8 +16,8 @@ import type { Track } from "@/types/music";
  *   The PiP window's play/pause and next/previous buttons drive the real player.
  * - "none": not supported; the button is hidden.
  *
- * This window never carries the sound. Audius songs come from an <audio> element and keep
- * playing after leaving the app; YouTube songs are stopped by iOS even while this floats.
+ * This window never carries the sound: that comes from the app's YouTube player, and the
+ * browser/OS decides whether it may keep playing after leaving the app.
  */
 
 type PipMode = "document" | "video" | "none";
@@ -144,7 +144,71 @@ function PipPlayer() {
 const CANVAS_W = 640;
 const CANVAS_H = 360;
 
-function drawFrame(ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, track: Track | null, playing: boolean) {
+function wrapText(ctx: CanvasRenderingContext2D, text: string, max: number, maxLines: number): string[] {
+  const out: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > max) {
+      out.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) out.push(line);
+  if (out.length > maxLines) {
+    out.length = maxLines;
+    out[maxLines - 1] += "…";
+  }
+  return out;
+}
+
+/** Synced lyrics: small song header, the current line large, the next line dimmed. */
+function drawLyrics(ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, track: Track | null, lyrics: LyricLine[], offset: number) {
+  const { currentTime, duration } = getProgressSnapshot();
+  const pad = 28;
+  const w = CANVAS_W - pad * 2;
+  ctx.fillStyle = "#0e121d";
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  let x = pad;
+  if (img && img.complete && img.naturalWidth) {
+    const s = Math.min(img.naturalWidth, img.naturalHeight);
+    ctx.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, pad, pad, 56, 56);
+    x += 72;
+  }
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "800 24px Manrope, system-ui, sans-serif";
+  ctx.fillText(wrapText(ctx, track?.title || "DitsLys", CANVAS_W - x - pad, 1)[0] || "", x, pad + 24, CANVAS_W - x - pad);
+  ctx.fillStyle = "rgba(255,255,255,0.68)";
+  ctx.font = "600 19px Manrope, system-ui, sans-serif";
+  ctx.fillText(wrapText(ctx, track?.artist || "", CANVAS_W - x - pad, 1)[0] || "", x, pad + 50, CANVAS_W - x - pad);
+
+  const t = currentTime + offset;
+  let idx = -1;
+  while (idx + 1 < lyrics.length && lyrics[idx + 1].timeSec <= t) idx++;
+  ctx.fillStyle = "#ff7a59";
+  ctx.font = "800 38px Manrope, system-ui, sans-serif";
+  let y = 150;
+  for (const l of wrapText(ctx, (idx >= 0 && lyrics[idx].text) || "♪", w, 3)) {
+    ctx.fillText(l, pad, y, w);
+    y += 46;
+  }
+  const next = lyrics.slice(idx + 1).find((l) => l.text)?.text;
+  if (next) {
+    ctx.fillStyle = "rgba(255,255,255,0.5)";
+    ctx.font = "600 24px Manrope, system-ui, sans-serif";
+    ctx.fillText(wrapText(ctx, next, w, 1)[0], pad, y + 6, w);
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.22)";
+  ctx.fillRect(pad, CANVAS_H - pad, w, 6);
+  ctx.fillStyle = "#ff7a59";
+  ctx.fillRect(pad, CANVAS_H - pad, duration > 0 ? (w * Math.min(currentTime, duration)) / duration : 0, 6);
+}
+
+function drawFrame(ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, track: Track | null, playing: boolean, lyrics: LyricLine[], offset: number) {
+  if (lyrics.length > 0) {
+    drawLyrics(ctx, img, track, lyrics, offset);
+    return;
+  }
   const { currentTime, duration } = getProgressSnapshot();
   ctx.fillStyle = "#0e121d";
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -200,8 +264,15 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const stateRef = useRef({ track: player.currentTrack, playing: player.isPlaying, toggle: player.togglePlay });
-  stateRef.current = { track: player.currentTrack, playing: player.isPlaying, toggle: player.togglePlay };
+  const latest = {
+    track: player.currentTrack,
+    playing: player.isPlaying,
+    toggle: player.togglePlay,
+    lyrics: player.lyrics,
+    offset: player.lyricOffset,
+  };
+  const stateRef = useRef(latest);
+  stateRef.current = latest;
   const syncing = useRef(false);
   const lastSwitchRef = useRef(0);
 
@@ -259,7 +330,8 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     }
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("no canvas");
-    drawFrame(ctx, imgRef.current, stateRef.current.track, stateRef.current.playing);
+    const s = stateRef.current;
+    drawFrame(ctx, imgRef.current, s.track, s.playing, s.lyrics, s.offset);
     const stream = (canvas as HTMLCanvasElement & { captureStream: (fps?: number) => MediaStream }).captureStream(4);
     video.srcObject = stream;
     syncing.current = true;
@@ -309,9 +381,12 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     const ctx = canvasRef.current?.getContext("2d");
     const video = videoRef.current;
     if (!ctx || !video) return;
-    const draw = () => drawFrame(ctx, imgRef.current, stateRef.current.track, stateRef.current.playing);
+    const draw = () => {
+      const s = stateRef.current;
+      drawFrame(ctx, imgRef.current, s.track, s.playing, s.lyrics, s.offset);
+    };
     draw();
-    const iv = setInterval(draw, 500);
+    const iv = setInterval(draw, 250);
     syncing.current = true;
     const p = player.isPlaying ? video.play() : (video.pause(), Promise.resolve());
     Promise.resolve(p)

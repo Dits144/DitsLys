@@ -6,7 +6,7 @@ import { useResource } from "@/lib/api";
 import { cleanSubtitle, isPlayable, shelfItemToTrack } from "@/lib/music";
 import { storage } from "@/lib/storage";
 import { useRouter } from "@/lib/router";
-import type { Shelf, Track } from "@/types/music";
+import type { Shelf } from "@/types/music";
 import { useAppUI } from "../AppUI";
 import { usePageMeta } from "../layout/PageMeta";
 import { SearchBox } from "../layout/SearchBox";
@@ -22,7 +22,6 @@ const FILTERS = [
   { id: "album", label: "Album" },
   { id: "artist", label: "Artis" },
   { id: "playlist", label: "Playlist" },
-  { id: "audius", label: "Putar di latar" },
 ];
 
 const POPULAR_SEARCHES = [
@@ -181,19 +180,12 @@ function ResultShelf({ shelf, q, full }: { shelf: Shelf; q: string; full: boolea
 }
 
 function Results({ q, filter }: { q: string; filter: string }) {
-  const onlyAudius = filter === "audius";
   const params = new URLSearchParams({ q });
   if (filter) params.set("filter", filter);
-  const res = useResource<{ shelves: Shelf[] }>(onlyAudius ? null : `/api/search?${params.toString()}`, 5 * 60_000);
-  const audius = useResource<{ tracks: Track[] }>(
-    onlyAudius || !filter ? `/api/audius?mode=search&q=${encodeURIComponent(q)}` : null,
-    5 * 60_000
-  );
-  const audiusTracks = (audius.data?.tracks || []).slice(0, onlyAudius ? 50 : 5);
-  const main = onlyAudius ? audius : res;
+  const res = useResource<{ shelves: Shelf[] }>(`/api/search?${params.toString()}`, 5 * 60_000);
   const shelves = useMemo(() => (res.data?.shelves || []).filter((s) => s.items.length > 0), [res.data]);
 
-  if (main.loading && !main.data) {
+  if (res.loading && !res.data) {
     return (
       <div aria-busy="true" aria-live="polite">
         <span className="sr-only">Mencari “{q}”…</span>
@@ -204,8 +196,8 @@ function Results({ q, filter }: { q: string; filter: string }) {
       </div>
     );
   }
-  if (main.error) return <ErrorState message={main.error} onRetry={main.reload} />;
-  if (!shelves.length && !audiusTracks.length) {
+  if (res.error) return <ErrorState message={res.error} onRetry={res.reload} />;
+  if (!shelves.length) {
     return (
       <EmptyState
         icon={<SearchX size={40} />}
@@ -221,17 +213,6 @@ function Results({ q, filter }: { q: string; filter: string }) {
       {shelves.map((s, i) => (
         <ResultShelf key={`${s.title}-${i}`} shelf={s} q={q} full={Boolean(filter)} />
       ))}
-      {audiusTracks.length > 0 && (
-        <section className="section" aria-label="Bisa diputar di latar belakang">
-          <div className="section__head">
-            <div>
-              <h2 className="section__title">Bisa diputar di latar belakang</h2>
-              <p className="section__sub">Dari Audius, tetap jalan saat layar dikunci</p>
-            </div>
-          </div>
-          <TrackList tracks={audiusTracks} showIndex={false} query={q} label="Hasil Audius" />
-        </section>
-      )}
     </div>
   );
 }

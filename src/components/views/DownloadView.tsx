@@ -39,7 +39,7 @@ const CARDS: Card[] = [
     title: "iPhone & iPad",
     icon: <Apple size={28} aria-hidden />,
     lead: "Lewat Safari: tambahkan ke Layar Utama, lalu buka dari ikonnya.",
-    points: ["Tanpa App Store", "Layar penuh, tanpa bilah browser", "Lagu Audius tetap jalan saat layar dikunci"],
+    points: ["Tanpa App Store", "Layar penuh, tanpa bilah browser", "Musik berhenti saat layar dikunci (batasan iOS)"],
   },
 ];
 
@@ -177,8 +177,8 @@ export function DownloadView() {
             <summary>Kenapa di iPhone harus lewat Safari?</summary>
             <p>
               Apple hanya mengizinkan aplikasi web dipasang dari tombol Bagikan di Safari (dan di iOS terbaru juga dari Chrome dan
-              Edge). iOS menghentikan lagu YouTube saat aplikasi ditinggal atau layar dikunci. Supaya musik tetap jalan, putar
-              lagu Audius dari menu “Putar di latar”.
+              Edge). Saat dipasang, iOS menghentikan suara ketika layar dikunci. Kalau ingin musik tetap jalan di latar belakang,
+              putar DitsLys langsung di tab Safari.
             </p>
           </details>
           <details className="dl__faq">

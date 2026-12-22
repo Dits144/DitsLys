@@ -1,10 +1,11 @@
 "use client";
 
 import React from "react";
-import { SkipForward } from "lucide-react";
+import { PictureInPicture2, SkipForward } from "lucide-react";
 import { usePlayer, useProgressSelector } from "@/context/PlayerContext";
 import { useArtworkColor } from "@/lib/color";
 import { Artwork } from "./ui/Artwork";
+import { usePip } from "./player/FloatingPlayer";
 import { LikeButton, PlayPauseButton } from "./player/PlayerParts";
 
 function MiniProgress() {
@@ -20,6 +21,7 @@ function MiniProgress() {
 /** Mobile mini player, sits above the bottom navigation. Tap opens the fullscreen player. */
 export function MiniPlayer() {
   const { currentTrack, playbackNotice, setNowPlayingOpen, nextTrack } = usePlayer();
+  const pip = usePip();
   const tint = useArtworkColor(currentTrack?.thumbnail);
   if (!currentTrack) return null;
 
@@ -50,7 +52,19 @@ export function MiniPlayer() {
           </span>
           <span className="sr-only">Buka pemutar</span>
         </button>
-        <LikeButton size={20} />
+        {pip.mode === "none" ? (
+          <LikeButton size={20} />
+        ) : (
+          <button
+            className={`icon-btn ${pip.active ? "is-on" : ""}`}
+            onClick={() => (pip.active ? pip.close() : pip.open())}
+            aria-pressed={pip.active}
+            aria-label="Pemutar mengambang"
+            title="Pemutar mengambang"
+          >
+            <PictureInPicture2 size={20} />
+          </button>
+        )}
         <PlayPauseButton size={22} className="icon-btn" />
         <button className="icon-btn" onClick={nextTrack} aria-label="Berikutnya">
           <SkipForward size={22} fill="currentColor" />
