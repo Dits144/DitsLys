@@ -67,6 +67,8 @@ declare global {
 interface PlayerContextValue {
   currentTrack: Track | null;
   isPlaying: boolean;
+  /** True while the listener wants music, even if the phone paused it on its own. */
+  wantsPlay: () => boolean;
   isLoading: boolean;
   playbackNotice: string | null;
   volume: number;
@@ -187,6 +189,11 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 const SPEEDS = [1, 1.25, 1.5, 2, 0.5, 0.75];
 
+/** iPhone / iPad, including iPads that report themselves as a Mac. */
+function isIOS(): boolean {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 function hashHue(str: string): number {
   let h = 0;
   for (let i = 0; i < str.length; i++) {
@@ -210,6 +217,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const nextTrackRef = useRef<() => void>(() => {});
   /** What the listener asked for (true = play). Lets us tell a user pause from a system pause. */
   const wantPlayRef = useRef(false);
+
+  const wantsPlay = useCallback(() => wantPlayRef.current, []);
 
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -303,11 +312,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const initPlayer = () => {
       if (playerRef.current || !ytHostRef.current || !window.YT?.Player) return;
+      // iOS judges by size and position whether a video is real content. A small off-screen
+      // frame is more likely to be stopped, so there it sits behind the app at full size.
+      const ios = isIOS();
+      if (ios) ytHostRef.current.parentElement?.classList.add("yt-host--ios");
       playerRef.current = new window.YT.Player(ytHostRef.current, {
-        height: "240",
-        width: "240",
+        height: ios ? "720" : "240",
+        width: ios ? "720" : "240",
         playerVars: {
-          autoplay: 1,
+          ...(ios ? {} : { autoplay: 1 }),
           controls: 0,
           disablekb: 1,
           fs: 0,
@@ -500,7 +513,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         // Lock screen / Control Center progress, once per second
         const whole = Math.floor(t);
-        if (whole !== lastPositionSec && "mediaSession" in navigator && navigator.mediaSession.setPositionState) {
+        // (iOS takes this from the YouTube player itself)
+        if (whole !== lastPositionSec && "mediaSession" in navigator && navigator.mediaSession.setPositionState && !isIOS()) {
           lastPositionSec = whole;
           try {
             navigator.mediaSession.setPositionState({
@@ -833,6 +847,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       playerRef.current?.pauseVideo();
       setIsPlaying(false);
     });
+    if (isIOS()) {
+      safe("nexttrack", () => nextTrack());
+      safe("previoustrack", () => prevTrack());
+      return;
+    }
     safe("stop", () => {
       wantPlayRef.current = false;
       playerRef.current?.pauseVideo();
@@ -857,7 +876,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [currentTrack, nextTrack, prevTrack]);
 
   useEffect(() => {
-    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || isIOS()) return;
     navigator.mediaSession.playbackState = currentTrack ? (isPlaying ? "playing" : "paused") : "none";
   }, [currentTrack, isPlaying]);
 
@@ -1139,6 +1158,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     () => ({
       currentTrack,
       isPlaying,
+      wantsPlay,
       isLoading,
       playbackNotice,
       queue,
@@ -1208,7 +1228,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       toggleMute,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentTrack, isPlaying, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, volume, muted, seekBy, setVolume, toggleMute]
+    [currentTrack, isPlaying, wantsPlay, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, volume, muted, seekBy, setVolume, toggleMute]
   );
 
   return (

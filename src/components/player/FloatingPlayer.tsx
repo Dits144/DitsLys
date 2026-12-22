@@ -293,7 +293,8 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     else if (isFloating(v)) v?.webkitSetPresentationMode?.("inline");
   }, [docWin]);
 
-  const openVideo = useCallback(async () => {
+  /** Canvas + silent video, built once and kept ready so opening needs only the tap itself. */
+  const prepareVideo = useCallback(() => {
     let canvas = canvasRef.current;
     let video = videoRef.current;
     if (!canvas || !video) {
@@ -305,7 +306,11 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
       video.playsInline = true;
       video.setAttribute("playsinline", "");
       video.className = "pip-video";
-      document.body.appendChild(video);
+      canvas.className = "pip-video";
+      canvas.setAttribute("aria-hidden", "true");
+      video.setAttribute("aria-hidden", "true");
+      document.body.append(canvas, video);
+      video.srcObject = (canvas as HTMLCanvasElement & { captureStream: (fps?: number) => MediaStream }).captureStream(15);
       canvasRef.current = canvas;
       videoRef.current = video;
       // The PiP window's own play/pause buttons control this video: forward them to the player.
@@ -328,19 +333,38 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
       video.addEventListener("leavepictureinpicture", () => setVideoActive(false));
       video.addEventListener("webkitpresentationmodechanged", () => setVideoActive(isFloating(videoRef.current)));
     }
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("no canvas");
-    const s = stateRef.current;
-    drawFrame(ctx, imgRef.current, s.track, s.playing, s.lyrics, s.offset);
-    const stream = (canvas as HTMLCanvasElement & { captureStream: (fps?: number) => MediaStream }).captureStream(4);
-    video.srcObject = stream;
-    syncing.current = true;
-    await video.play();
-    syncing.current = false;
-    const v = video as SafariVideo;
-    if (typeof v.requestPictureInPicture === "function") await v.requestPictureInPicture();
-    else v.webkitSetPresentationMode?.("picture-in-picture");
+    return video;
   }, []);
+
+  const draw = useCallback(() => {
+    const ctx = canvasRef.current?.getContext("2d");
+    const s = stateRef.current;
+    if (ctx) drawFrame(ctx, imgRef.current, s.track, s.playing, s.lyrics, s.offset);
+  }, []);
+
+  const openVideo = useCallback(async () => {
+    const v = prepareVideo() as SafariVideo;
+    // The video has no picture until the canvas changes, and Safari's play() waits for one:
+    // keep drawing until the window is open.
+    draw();
+    const iv = window.setInterval(draw, 60);
+    syncing.current = true;
+    try {
+      await v.play();
+      if (typeof v.requestPictureInPicture === "function") await v.requestPictureInPicture();
+      else v.webkitSetPresentationMode?.("picture-in-picture");
+    } finally {
+      window.clearInterval(iv);
+      syncing.current = false;
+    }
+  }, [draw, prepareVideo]);
+
+  const hasTrack = Boolean(player.currentTrack);
+  useEffect(() => {
+    if (mode !== "video" || !hasTrack) return;
+    prepareVideo();
+    draw();
+  }, [mode, hasTrack, prepareVideo, draw]);
 
   const open = useCallback(async () => {
     try {
@@ -378,24 +402,22 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   // Redraw the video frame while floating; keep its paused state in step with the player.
   useEffect(() => {
     if (!videoActive) return;
-    const ctx = canvasRef.current?.getContext("2d");
     const video = videoRef.current;
-    if (!ctx || !video) return;
-    const draw = () => {
-      const s = stateRef.current;
-      drawFrame(ctx, imgRef.current, s.track, s.playing, s.lyrics, s.offset);
-    };
+    if (!video) return;
     draw();
     const iv = setInterval(draw, 250);
     syncing.current = true;
-    const p = player.isPlaying ? video.play() : (video.pause(), Promise.resolve());
+    // If the phone paused the song because the app was left, keep the window running:
+    // pausing it too would let the phone freeze the page before the song can resume.
+    const run = player.isPlaying || (document.hidden && player.wantsPlay());
+    const p = run ? video.play() : (video.pause(), Promise.resolve());
     Promise.resolve(p)
       .catch(() => {})
       .finally(() => {
         syncing.current = false;
       });
     return () => clearInterval(iv);
-  }, [videoActive, player.isPlaying, player.currentTrack]);
+  }, [draw, videoActive, player.isPlaying, player.wantsPlay, player.currentTrack]);
 
   // Let the browser open the floating player automatically when the user switches away
   // (Chrome's automatic picture-in-picture for media sites), where supported.

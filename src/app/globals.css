@@ -2564,6 +2564,17 @@ a {
   z-index: -1;
 }
 
+/* iPhone: real size, behind the app instead of off-screen (see PlayerContext). */
+.yt-host--ios {
+  width: 720px;
+  height: 720px;
+  left: 0;
+  top: 0;
+  bottom: auto;
+  opacity: 0.001;
+  overflow: hidden;
+}
+
 /* Splash */
 .splash {
   position: fixed;
@@ -3558,8 +3569,8 @@ a {
   position: fixed;
   left: 0;
   bottom: 0;
-  width: 2px;
-  height: 2px;
+  width: 160px;
+  height: 90px;
   opacity: 0.01;
   pointer-events: none;
   z-index: -1;
