@@ -17,6 +17,7 @@ export type View =
   | { name: "liked" }
   | { name: "recent" }
   | { name: "charts" }
+  | { name: "background"; genre?: string }
   | { name: "profile" }
   | { name: "download" }
   | { name: "browse"; id: string }
@@ -37,6 +38,10 @@ function viewToUrl(view: View): string {
     case "library":
       p.set("v", "library");
       if (view.tab && view.tab !== "all") p.set("tab", view.tab);
+      break;
+    case "background":
+      p.set("v", "background");
+      if (view.genre) p.set("g", view.genre);
       break;
     case "browse":
     case "playlist":
@@ -60,6 +65,8 @@ export function urlToView(search: string): View {
       const tab = p.get("tab") as LibraryTab | null;
       return { name: "library", tab: tab && ["playlists", "artists", "albums"].includes(tab) ? tab : "all" };
     }
+    case "background":
+      return { name: "background", genre: p.get("g") || undefined };
     case "liked":
     case "recent":
     case "charts":

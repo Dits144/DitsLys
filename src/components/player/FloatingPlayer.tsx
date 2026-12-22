@@ -16,8 +16,8 @@ import type { Track } from "@/types/music";
  *   The PiP window's play/pause and next/previous buttons drive the real player.
  * - "none": not supported; the button is hidden.
  *
- * Audio itself still comes from the app's YouTube player. Whether it keeps playing after
- * leaving the app is up to the browser/OS (see the install guide for iPhone limits).
+ * This window never carries the sound. Audius songs come from an <audio> element and keep
+ * playing after leaving the app; YouTube songs are stopped by iOS even while this floats.
  */
 
 type PipMode = "document" | "video" | "none";
@@ -41,6 +41,16 @@ function detectMode(): PipMode {
   if (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === "function") return "video";
   if (typeof v.webkitSupportsPresentationMode === "function" && v.webkitSupportsPresentationMode("picture-in-picture")) return "video";
   return "none";
+}
+
+type SafariVideo = HTMLVideoElement & {
+  webkitPresentationMode?: string;
+  webkitSetPresentationMode?: (m: string) => void;
+};
+
+/** Some iPhones only report floating through Safari's own property. */
+function isFloating(v: SafariVideo | null): boolean {
+  return Boolean(v && (document.pictureInPictureElement === v || v.webkitPresentationMode === "picture-in-picture"));
 }
 
 /** Same-origin URL for artwork so the canvas isn't tainted. */
@@ -193,12 +203,23 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   const stateRef = useRef({ track: player.currentTrack, playing: player.isPlaying, toggle: player.togglePlay });
   stateRef.current = { track: player.currentTrack, playing: player.isPlaying, toggle: player.togglePlay };
   const syncing = useRef(false);
+  const lastSwitchRef = useRef(0);
+
+  useEffect(() => {
+    const onSwitch = () => {
+      lastSwitchRef.current = Date.now();
+    };
+    document.addEventListener("visibilitychange", onSwitch);
+    return () => document.removeEventListener("visibilitychange", onSwitch);
+  }, []);
 
   useEffect(() => setMode(detectMode()), []);
 
   const close = useCallback(() => {
     if (docWin) docWin.close();
+    const v = videoRef.current as SafariVideo | null;
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    else if (isFloating(v)) v?.webkitSetPresentationMode?.("inline");
   }, [docWin]);
 
   const openVideo = useCallback(async () => {
@@ -223,14 +244,18 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         if (syncing.current) return;
         window.setTimeout(() => {
           const v = videoRef.current;
-          if (v && v.paused && stateRef.current.playing && document.pictureInPictureElement === v) stateRef.current.toggle();
+          if (!v || !v.paused || !stateRef.current.playing || !isFloating(v)) return;
+          // Leaving the app can pause this silent video by itself: restart it, don't stop the music.
+          if (Date.now() - lastSwitchRef.current < 1500) v.play().catch(() => {});
+          else stateRef.current.toggle();
         }, 300);
       });
       video.addEventListener("play", () => {
-        if (!syncing.current && !stateRef.current.playing && document.pictureInPictureElement === video) stateRef.current.toggle();
+        if (!syncing.current && !stateRef.current.playing && isFloating(video)) stateRef.current.toggle();
       });
       video.addEventListener("enterpictureinpicture", () => setVideoActive(true));
       video.addEventListener("leavepictureinpicture", () => setVideoActive(false));
+      video.addEventListener("webkitpresentationmodechanged", () => setVideoActive(isFloating(videoRef.current)));
     }
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("no canvas");
@@ -240,7 +265,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     syncing.current = true;
     await video.play();
     syncing.current = false;
-    const v = video as HTMLVideoElement & { webkitSetPresentationMode?: (m: string) => void };
+    const v = video as SafariVideo;
     if (typeof v.requestPictureInPicture === "function") await v.requestPictureInPicture();
     else v.webkitSetPresentationMode?.("picture-in-picture");
   }, []);
@@ -273,6 +298,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     if (!t) return;
     const img = new Image();
     img.decoding = "async";
+    img.crossOrigin = "anonymous"; // an image without CORS would block the canvas from streaming
     img.src = proxied(t.thumbnail);
     imgRef.current = img;
   }, [player.currentTrack]);

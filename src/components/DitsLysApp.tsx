@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { usePlayer } from "@/context/PlayerContext";
+import { isAudius } from "@/lib/source";
 import { useArtworkColor } from "@/lib/color";
 import { RouterProvider, useRouter } from "@/lib/router";
 import type { Track } from "@/types/music";
@@ -32,6 +33,7 @@ import { KaraokeMode } from "./player/KaraokeMode";
 const FullscreenPlayer = dynamic(() => import("./NowPlayingModal").then((m) => m.FullscreenPlayer), { ssr: false });
 const ProfileView = dynamic(() => import("./views/ProfileView").then((m) => m.ProfileView), { ssr: false });
 const DownloadView = dynamic(() => import("./views/DownloadView").then((m) => m.DownloadView), { ssr: false });
+const BackgroundView = dynamic(() => import("./views/BackgroundView").then((m) => m.BackgroundView), { ssr: false });
 const ChartsView = dynamic(() => import("./views/ChartsView").then((m) => m.ChartsView), { ssr: false });
 
 export function DitsLysApp() {
@@ -70,6 +72,8 @@ function Routes({ onShortcuts }: { onShortcuts: () => void }) {
       return <RecentView />;
     case "charts":
       return <ChartsView />;
+    case "background":
+      return <BackgroundView />;
     case "profile":
       return <ProfileView onShortcuts={onShortcuts} />;
     case "download":
@@ -226,7 +230,7 @@ function useKeyboardShortcuts(openShortcuts: () => void) {
   }, []);
 }
 
-/** ?song=<videoId> share links: resolve and start playing once, then clean the URL. */
+/** ?song=<videoId or Audius id> share links: resolve and start playing once, then clean the URL. */
 function useSongDeepLink() {
   const { playTrack } = usePlayer();
   const done = useRef(false);
@@ -239,6 +243,15 @@ function useSongDeepLink() {
     params.delete("song");
     const qs = params.toString();
     window.history.replaceState(window.history.state, "", qs ? `/?${qs}` : "/");
+    if (isAudius(songId)) {
+      fetch(`/api/audius?mode=track&id=${encodeURIComponent(songId)}`)
+        .then((r) => r.json())
+        .then((d: { tracks?: Track[] }) => {
+          if (d.tracks?.[0]) playTrack(d.tracks[0]);
+        })
+        .catch(() => {});
+      return;
+    }
     fetch(`/api/resolve?url=${encodeURIComponent(`https://music.youtube.com/watch?v=${songId}`)}`)
       .then((r) => r.json())
       .then((d: { kind?: string; track?: Track }) => {

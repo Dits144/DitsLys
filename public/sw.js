@@ -28,7 +28,7 @@ const PRECACHE = [
   "/icons/apple-touch-icon.png",
 ];
 
-const DATA_APIS = ["/api/home", "/api/charts", "/api/browse", "/api/related", "/api/lyrics", "/api/search", "/api/next"];
+const DATA_APIS = ["/api/home", "/api/charts", "/api/browse", "/api/related", "/api/lyrics", "/api/search", "/api/next", "/api/audius"];
 const LIMITS = { [IMAGES]: 300, [DATA]: 80 };
 
 self.addEventListener("install", (event) => {

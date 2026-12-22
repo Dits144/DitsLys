@@ -20,6 +20,7 @@ function sameOriginSrc(src: string): string | null {
     if (u.protocol === "https:" && PROXY_HOSTS.has(u.hostname)) {
       return `/api/thumb?url=${encodeURIComponent(src)}`;
     }
+    if (u.protocol === "https:") return src; // Audius artwork: loaded with CORS below
   } catch {
     // ignore
   }
@@ -61,6 +62,7 @@ function sample(src: string): Promise<string | null> {
   return new Promise((resolve) => {
     const img = new Image();
     img.decoding = "async";
+    img.crossOrigin = "anonymous"; // hosts without CORS fail to load and fall back to the default
     img.onload = () => {
       try {
         const size = 24;

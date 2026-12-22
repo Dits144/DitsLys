@@ -10,6 +10,8 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { AudioEngine } from "@/lib/audioEngine";
+import { isAudius, nextUrl } from "@/lib/source";
 import { storage, type SavedCollection } from "@/lib/storage";
 import type {
   LocalPlaylist,
@@ -196,8 +198,14 @@ function hashHue(str: string): number {
 }
 
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
+  /** The player in use for the current song: the YouTube iframe or the native audio element. */
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const playerReadyRef = useRef<boolean>(false);
+  const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const ytReadyRef = useRef<boolean>(false);
+  const audioRef = useRef<AudioEngine | null>(null);
+  /** Audio files that failed in a row; stops auto-skip from running through a whole queue. */
+  const audioFailsRef = useRef(0);
   const ytHostRef = useRef<HTMLDivElement | null>(null);
   const pendingTrackRef = useRef<Track | null>(null);
   const currentTrackRef = useRef<Track | null>(null);
@@ -297,13 +305,64 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     );
   }, [currentTrack]);
 
+  /** Point playerRef at the right player for this song and silence the other one. */
+  const selectPlayer = useCallback((track: Track) => {
+    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+    if (isAudius(track.id)) {
+      if (!audioRef.current) {
+        audioRef.current = new AudioEngine(
+          (state) => {
+            if (state === 1) {
+              audioFailsRef.current = 0;
+              setIsPlaying(true);
+              setIsLoading(false);
+              setPlaybackNotice(null);
+            } else if (state === 2) {
+              // Paused by the listener or the phone (a call, headphones unplugged): stay paused.
+              wantPlayRef.current = false;
+              setIsPlaying(false);
+              setIsLoading(false);
+            } else if (state === 3) {
+              setIsLoading(true);
+            } else if (state === 0) {
+              setIsPlaying(false);
+              wantPlayRef.current = false;
+              nextTrackRef.current();
+            }
+          },
+          () => {
+            setIsLoading(false);
+            setIsPlaying(false);
+            if (!navigator.onLine) return; // keeps its place; resumes when the network returns
+            audioFailsRef.current += 1;
+            setPlaybackNotice("Lagu ini tidak bisa diputar dari Audius.");
+            if (audioFailsRef.current <= 3) nextTrackRef.current();
+            else wantPlayRef.current = false;
+          }
+        );
+      }
+      pendingTrackRef.current = null;
+      if (ytReadyRef.current) ytPlayerRef.current?.pauseVideo();
+      playerRef.current = audioRef.current;
+      playerReadyRef.current = true;
+      // iOS 16.4+: treat this as music, so it also plays with the silent switch on.
+      if (session) session.type = "playback";
+    } else {
+      audioRef.current?.release();
+      playerRef.current = ytPlayerRef.current;
+      playerReadyRef.current = ytReadyRef.current;
+      if (session) session.type = "auto";
+    }
+  }, []);
+
   // Load YouTube IFrame API once
   useEffect(() => {
     if (typeof window === "undefined") return;
 
     const initPlayer = () => {
-      if (playerRef.current || !ytHostRef.current || !window.YT?.Player) return;
-      playerRef.current = new window.YT.Player(ytHostRef.current, {
+      if (ytPlayerRef.current || !ytHostRef.current || !window.YT?.Player) return;
+      const active = () => !isAudius(currentTrackRef.current?.id);
+      ytPlayerRef.current = new window.YT.Player(ytHostRef.current, {
         height: "240",
         width: "240",
         playerVars: {
@@ -318,7 +377,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         },
         events: {
           onReady: (e) => {
-            playerReadyRef.current = true;
+            ytReadyRef.current = true;
+            if (active()) {
+              playerRef.current = ytPlayerRef.current;
+              playerReadyRef.current = true;
+            }
             // Let the embedded player autoplay the next song and keep playing in picture-in-picture
             try {
               const frame = (e.target as unknown as { getIframe?: () => HTMLIFrameElement }).getIframe?.();
@@ -336,6 +399,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           },
           onStateChange: (e) => {
             // 0=ENDED, 1=PLAYING, 2=PAUSED, 3=BUFFERING
+            if (!active()) {
+              if (e.data === 1) ytPlayerRef.current?.pauseVideo(); // was still loading when the song changed
+              return;
+            }
             if (e.data === 1) {
               applyVolume(playerRef.current);
               setIsPlaying(true);
@@ -353,6 +420,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
           },
           onError: async () => {
+            if (!active()) return;
             const track = currentTrackRef.current;
             const p = playerRef.current;
             if (!track || !p || !playerReadyRef.current) {
@@ -437,7 +505,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
     loadScript();
     const onOnline = () => {
-      if (!playerRef.current) loadScript();
+      if (!ytPlayerRef.current) loadScript();
     };
     window.addEventListener("online", onOnline);
     window.addEventListener("ditslys:online", onOnline);
@@ -456,7 +524,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const fetchLyricsForTrack = useCallback((track: Track, durSec?: number) => {
     setLyricsLoading(true);
     const lp = new URLSearchParams({
-      videoId: track.id,
+      videoId: isAudius(track.id) ? "" : track.id, // YouTube Music lyrics need a YouTube id
       title: track.title,
       artist: track.artist,
     });
@@ -554,7 +622,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setPlainLyrics(null);
       setLyricsSource("none");
       setLyricsNote(null);
-      setLyricOffset(storage.getLyricOffset(karaokeRef.current ? `${track.id}:k` : track.id));
+      setLyricOffset(storage.getLyricOffset(karaokeRef.current && !isAudius(track.id) ? `${track.id}:k` : track.id));
       lyricsFetchedDurRef.current = track.durationSec ? track.id : "";
       segmentsRef.current = [];
       lastSkippedRef.current = -1;
@@ -563,18 +631,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       fetchLyricsForTrack(track, track.durationSec);
 
       // Fetch SponsorBlock
-      fetch(`/api/sponsorblock?videoId=${encodeURIComponent(track.id)}`)
-        .then((r) => r.json())
-        .then((d) => {
-          segmentsRef.current = Array.isArray(d.segments) ? d.segments : [];
-        })
-        .catch(() => {});
+      if (!isAudius(track.id)) {
+        fetch(`/api/sponsorblock?videoId=${encodeURIComponent(track.id)}`)
+          .then((r) => r.json())
+          .then((d) => {
+            if (currentTrackRef.current?.id !== track.id) return;
+            segmentsRef.current = Array.isArray(d.segments) ? d.segments : [];
+          })
+          .catch(() => {});
+      }
 
       // Fetch Radio Up Next
-      fetch(`/api/next?videoId=${encodeURIComponent(track.id)}`)
+      fetch(nextUrl(track.id))
         .then((r) => r.json())
         .then((d) => {
-          if (Array.isArray(d.tracks)) setRadioQueue(d.tracks);
+          if (currentTrackRef.current?.id === track.id && Array.isArray(d.tracks)) setRadioQueue(d.tracks);
         })
         .catch(() => {});
     },
@@ -626,6 +697,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       triedIdsRef.current = [track.id];
       fallbackQueueRef.current = [];
       setPlaybackNotice(null);
+      selectPlayer(track);
       setCurrentTrack(track);
       setProgress({ currentTime: 0, duration: track.durationSec || 0 });
       setIsLoading(true);
@@ -636,7 +708,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (playerRef.current && playerReadyRef.current) {
         applyVolume(playerRef.current);
-        if (karaokeRef.current) {
+        if (karaokeRef.current && !isAudius(track.id)) {
           loadKaraokeSource(track, 0);
         } else {
           playerRef.current.loadVideoById(track.id);
@@ -649,7 +721,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       loadTrackMetadata(track);
     },
-    [applyVolume, loadKaraokeSource, loadTrackMetadata]
+    [applyVolume, loadKaraokeSource, loadTrackMetadata, selectPlayer]
   );
 
   const playTrack = useCallback(
@@ -691,6 +763,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!p || !playerReadyRef.current || !track || !wantPlayRef.current) return;
       const state = (p as unknown as { getPlayerState?: () => number }).getPlayerState?.();
       if (state === 1 || state === 0) return; // already playing, or the song ended
+      if (reason === "visible" && state === 3 && isAudius(track.id)) return; // still loading on its own
       const at = progressState.currentTime;
       if (reason === "online" && (state === undefined || state === -1 || state === 5 || state === 3)) {
         setPlaybackNotice("Koneksi kembali, melanjutkan lagu…");
@@ -721,6 +794,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
       const p = playerRef.current;
       if (!p || !playerReadyRef.current || !currentTrackRef.current || !wantPlayRef.current) return;
+      if (isAudius(currentTrackRef.current.id)) return; // native audio keeps itself going
       const state = (p as unknown as { getPlayerState?: () => number }).getPlayerState?.();
       if (state === 1) {
         bgTries = 0;
@@ -755,7 +829,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [applyVolume]);
 
   const nextTrack = useCallback(() => {
-    if (repeat === "one" && currentTrack) {
+    if (repeat === "one" && currentTrack && audioFailsRef.current === 0) {
+      wantPlayRef.current = true;
       playerRef.current?.seekTo(0, true);
       playerRef.current?.playVideo();
       return;
@@ -958,6 +1033,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleKaraoke = useCallback(() => {
+    if (isAudius(currentTrackRef.current?.id)) {
+      showIslandToast("Versi tanpa vokal hanya ada untuk lagu YouTube");
+      return;
+    }
     const n = !karaokeRef.current;
     karaokeRef.current = n;
     setKaraoke(n);
@@ -1002,7 +1081,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const offsetKey = () => {
     const t = currentTrackRef.current;
-    return t ? (karaokeRef.current ? `${t.id}:k` : t.id) : "";
+    return t ? (karaokeRef.current && !isAudius(t.id) ? `${t.id}:k` : t.id) : "";
   };
   const adjustLyricOffset = useCallback((delta: number) => {
     setLyricOffset((prev) => {

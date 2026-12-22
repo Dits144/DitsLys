@@ -108,9 +108,8 @@ export function InstallGuide() {
             <Step n={4}>Buka DitsLys dari ikon di layar utama.</Step>
           </ol>
           <div className="guide__limits">
-            <strong>Yang perlu diketahui di iPhone:</strong> saat dipasang ke layar utama, iOS menghentikan suara ketika layar
-            dikunci atau aplikasi ditinggal. Ini batasan iOS untuk aplikasi web. Kalau kamu ingin musik tetap jalan di latar
-            belakang, putar DitsLys langsung di Safari.
+            <strong>Yang perlu diketahui di iPhone:</strong> iOS menghentikan lagu YouTube ketika layar dikunci atau aplikasi
+            ditinggal. Supaya musik tetap jalan, putar lagu Audius dari bagian “Tetap jalan di latar belakang” di Beranda.
           </div>
         </div>
       ) : (

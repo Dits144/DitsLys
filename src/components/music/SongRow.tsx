@@ -4,6 +4,7 @@ import React, { memo } from "react";
 import { Clock3, GripVertical, Heart, MoreHorizontal, Pause, Play } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { formatDuration } from "@/lib/music";
+import { isAudius } from "@/lib/source";
 import type { Track } from "@/types/music";
 import { useAppUI } from "../AppUI";
 import { Artwork } from "../ui/Artwork";
@@ -131,7 +132,9 @@ export const SongRow = memo(function SongRow({
               </span>
             )}
           </div>
-          <div className="row__sub">{subtitle ?? highlight(track.artist, query)}</div>
+          <div className="row__sub">{subtitle ?? highlight(track.artist, query)}
+            {isAudius(track.id) && " • Audius"}
+          </div>
         </div>
       </div>
 
