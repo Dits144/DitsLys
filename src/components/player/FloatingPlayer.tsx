@@ -141,8 +141,8 @@ function PipPlayer() {
 
 /* ---------- Video PiP (canvas) ---------- */
 
-const CANVAS_W = 640;
-const CANVAS_H = 360;
+const CANVAS_W = 360;
+const CANVAS_H = 640;
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, max: number, maxLines: number): string[] {
   const out: string[] = [];
@@ -162,98 +162,72 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, max: number, maxL
   return out;
 }
 
-/** Synced lyrics: small song header, the current line large, the next line dimmed. */
-function drawLyrics(ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, track: Track | null, lyrics: LyricLine[], offset: number) {
-  const { currentTime, duration } = getProgressSnapshot();
-  const pad = 28;
-  const w = CANVAS_W - pad * 2;
-  ctx.fillStyle = "#0e121d";
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  let x = pad;
-  if (img && img.complete && img.naturalWidth) {
-    const s = Math.min(img.naturalWidth, img.naturalHeight);
-    ctx.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, pad, pad, 56, 56);
-    x += 72;
-  }
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "800 24px Manrope, system-ui, sans-serif";
-  ctx.fillText(wrapText(ctx, track?.title || "DitsLys", CANVAS_W - x - pad, 1)[0] || "", x, pad + 24, CANVAS_W - x - pad);
-  ctx.fillStyle = "rgba(255,255,255,0.68)";
-  ctx.font = "600 19px Manrope, system-ui, sans-serif";
-  ctx.fillText(wrapText(ctx, track?.artist || "", CANVAS_W - x - pad, 1)[0] || "", x, pad + 50, CANVAS_W - x - pad);
-
-  const t = currentTime + offset;
-  let idx = -1;
-  while (idx + 1 < lyrics.length && lyrics[idx + 1].timeSec <= t) idx++;
-  ctx.fillStyle = "#ff7a59";
-  ctx.font = "800 38px Manrope, system-ui, sans-serif";
-  let y = 150;
-  for (const l of wrapText(ctx, (idx >= 0 && lyrics[idx].text) || "♪", w, 3)) {
-    ctx.fillText(l, pad, y, w);
-    y += 46;
-  }
-  const next = lyrics.slice(idx + 1).find((l) => l.text)?.text;
-  if (next) {
-    ctx.fillStyle = "rgba(255,255,255,0.5)";
-    ctx.font = "600 24px Manrope, system-ui, sans-serif";
-    ctx.fillText(wrapText(ctx, next, w, 1)[0], pad, y + 6, w);
-  }
-  ctx.fillStyle = "rgba(255,255,255,0.22)";
-  ctx.fillRect(pad, CANVAS_H - pad, w, 6);
-  ctx.fillStyle = "#ff7a59";
-  ctx.fillRect(pad, CANVAS_H - pad, duration > 0 ? (w * Math.min(currentTime, duration)) / duration : 0, 6);
-}
-
+/** Portrait frame: lyrics scrolling around the current line, or the cover when there are none. */
 function drawFrame(ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, track: Track | null, playing: boolean, lyrics: LyricLine[], offset: number) {
-  if (lyrics.length > 0) {
-    drawLyrics(ctx, img, track, lyrics, offset);
-    return;
-  }
   const { currentTime, duration } = getProgressSnapshot();
+  const pad = 24;
+  const w = CANVAS_W - pad * 2;
+  const mid = CANVAS_W / 2;
+  const cover = img && img.complete && img.naturalWidth ? img : null;
+  const drawCover = (x: number, y: number, dw: number, dh: number) => {
+    if (!cover) return;
+    const scale = Math.min(cover.naturalWidth / dw, cover.naturalHeight / dh);
+    const sw = dw * scale;
+    const sh = dh * scale;
+    ctx.drawImage(cover, (cover.naturalWidth - sw) / 2, (cover.naturalHeight - sh) / 2, sw, sh, x, y, dw, dh);
+  };
   ctx.fillStyle = "#0e121d";
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  const pad = 28;
-  const art = CANVAS_H - pad * 2;
-  if (img && img.complete && img.naturalWidth) {
-    // cover-crop into a square
-    const s = Math.min(img.naturalWidth, img.naturalHeight);
-    const sx = (img.naturalWidth - s) / 2;
-    const sy = (img.naturalHeight - s) / 2;
+  ctx.globalAlpha = 0.14;
+  drawCover(0, 0, CANVAS_W, CANVAS_H);
+  ctx.globalAlpha = 1;
+  ctx.textAlign = "center";
+
+  if (lyrics.length > 0) {
+    const t = currentTime + offset;
+    let idx = -1;
+    while (idx + 1 < lyrics.length && lyrics[idx + 1].timeSec <= t) idx++;
+    const now = Math.max(0, idx);
+    const blocks = lyrics.slice(Math.max(0, now - 3), now + 6).map((l, i) => {
+      const line = Math.max(0, now - 3) + i;
+      const active = line === idx;
+      const font = `${active ? "800 30px" : "600 20px"} Manrope, system-ui, sans-serif`;
+      ctx.font = font;
+      const rows = wrapText(ctx, l.text || "♪", w, 4);
+      const lh = active ? 38 : 28;
+      return { line, active, font, rows, lh, h: rows.length * lh };
+    });
+    const before = blocks.filter((b) => b.line < now).reduce((n, b) => n + b.h + 14, 0);
+    const center = blocks.find((b) => b.line === now);
     ctx.save();
     ctx.beginPath();
-    const r = 18;
-    ctx.moveTo(pad + r, pad);
-    ctx.arcTo(pad + art, pad, pad + art, pad + art, r);
-    ctx.arcTo(pad + art, pad + art, pad, pad + art, r);
-    ctx.arcTo(pad, pad + art, pad, pad, r);
-    ctx.arcTo(pad, pad, pad + art, pad, r);
+    ctx.rect(0, 0, CANVAS_W, CANVAS_H - 116); // keep clear of the song title
     ctx.clip();
-    ctx.drawImage(img, sx, sy, s, s, pad, pad, art, art);
+    let y = (CANVAS_H - 116) / 2 - before - (center ? center.h / 2 : 0);
+    for (const b of blocks) {
+      ctx.font = b.font;
+      ctx.fillStyle = b.active ? "#ff7a59" : "rgba(255,255,255,0.5)";
+      b.rows.forEach((row, i) => ctx.fillText(row, mid, y + (i + 0.75) * b.lh, w));
+      y += b.h + 14;
+    }
     ctx.restore();
+  } else {
+    drawCover(pad, 84, w, w);
+    ctx.fillStyle = "rgba(255,255,255,0.68)";
+    ctx.font = "600 19px Manrope, system-ui, sans-serif";
+    ctx.fillText(playing ? "Sedang diputar" : "Dijeda", mid, 54, w);
   }
-  const x = pad * 2 + art;
-  const w = CANVAS_W - x - pad;
-  const fit = (text: string, max: number) => {
-    let t = text;
-    while (ctx.measureText(t).width > max && t.length > 1) t = t.slice(0, -2);
-    return t === text ? t : `${t.trimEnd()}…`;
-  };
+
   ctx.fillStyle = "#ffffff";
-  ctx.font = "800 30px Manrope, system-ui, sans-serif";
-  ctx.fillText(fit(track?.title || "DitsLys", w), x, pad + 60);
-  ctx.fillStyle = "rgba(255,255,255,0.68)";
-  ctx.font = "600 22px Manrope, system-ui, sans-serif";
-  ctx.fillText(fit(track?.artist || "", w), x, pad + 96);
-  // progress
-  const by = CANVAS_H - pad - 40;
-  ctx.fillStyle = "rgba(255,255,255,0.22)";
-  ctx.fillRect(x, by, w, 6);
-  ctx.fillStyle = "#ff7a59";
-  ctx.fillRect(x, by, duration > 0 ? (w * Math.min(currentTime, duration)) / duration : 0, 6);
+  ctx.font = "800 24px Manrope, system-ui, sans-serif";
+  ctx.fillText(wrapText(ctx, track?.title || "DitsLys", w, 1)[0] || "", mid, CANVAS_H - 78, w);
   ctx.fillStyle = "rgba(255,255,255,0.68)";
   ctx.font = "600 18px Manrope, system-ui, sans-serif";
-  ctx.fillText(`${formatTime(currentTime)} / ${formatTime(duration)}`, x, by + 32);
-  ctx.fillText(playing ? "Sedang diputar" : "Dijeda", x, pad + 132);
+  ctx.fillText(wrapText(ctx, track?.artist || "", w, 1)[0] || "", mid, CANVAS_H - 50, w);
+  ctx.fillStyle = "rgba(255,255,255,0.22)";
+  ctx.fillRect(pad, CANVAS_H - 28, w, 6);
+  ctx.fillStyle = "#ff7a59";
+  ctx.fillRect(pad, CANVAS_H - 28, duration > 0 ? (w * Math.min(currentTime, duration)) / duration : 0, 6);
 }
 
 export function PipProvider({ children }: { children: React.ReactNode }) {
@@ -267,7 +241,8 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   const latest = {
     track: player.currentTrack,
     playing: player.isPlaying,
-    toggle: player.togglePlay,
+    play: player.userPlay,
+    pause: player.userPause,
     lyrics: player.lyrics,
     offset: player.lyricOffset,
   };
@@ -303,6 +278,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
       canvas.height = CANVAS_H;
       video = document.createElement("video");
       video.muted = true;
+      video.autoplay = true;
       video.playsInline = true;
       video.setAttribute("playsinline", "");
       video.className = "pip-video";
@@ -323,11 +299,11 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
           if (!v || !v.paused || !stateRef.current.playing || !isFloating(v)) return;
           // Leaving the app can pause this silent video by itself: restart it, don't stop the music.
           if (Date.now() - lastSwitchRef.current < 1500) v.play().catch(() => {});
-          else stateRef.current.toggle();
+          else stateRef.current.pause();
         }, 300);
       });
       video.addEventListener("play", () => {
-        if (!syncing.current && !stateRef.current.playing && isFloating(video)) stateRef.current.toggle();
+        if (!syncing.current && isFloating(video)) stateRef.current.play();
       });
       video.addEventListener("enterpictureinpicture", () => setVideoActive(true));
       video.addEventListener("leavepictureinpicture", () => setVideoActive(false));
@@ -382,9 +358,10 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         setDocWin(win);
       } else if (mode === "video") {
         await openVideo();
+        player.showIslandToast("Kalau lagu terjeda, ketuk ▶ di widget");
       }
     } catch {
-      player.showIslandToast("Pemutar mengambang tidak bisa dibuka di browser ini");
+      player.showIslandToast("Widget tidak bisa dibuka di browser ini");
     }
   }, [mode, openVideo, player]);
 
@@ -407,17 +384,16 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     draw();
     const iv = setInterval(draw, 250);
     syncing.current = true;
-    // If the phone paused the song because the app was left, keep the window running:
-    // pausing it too would let the phone freeze the page before the song can resume.
-    const run = player.isPlaying || (document.hidden && player.wantsPlay());
-    const p = run ? video.play() : (video.pause(), Promise.resolve());
+    // Always mirror the song, also when the phone paused it: the widget then shows its play
+    // button, and one tap there is what lets the phone continue the song in the background.
+    const p = player.isPlaying ? video.play() : (video.pause(), Promise.resolve());
     Promise.resolve(p)
       .catch(() => {})
       .finally(() => {
         syncing.current = false;
       });
     return () => clearInterval(iv);
-  }, [draw, videoActive, player.isPlaying, player.wantsPlay, player.currentTrack]);
+  }, [draw, videoActive, player.isPlaying, player.currentTrack]);
 
   // Let the browser open the floating player automatically when the user switches away
   // (Chrome's automatic picture-in-picture for media sites), where supported.

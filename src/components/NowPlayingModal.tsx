@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, ListMusic, MicVocal, MoreHorizontal, PictureInPicture2, Radio, SlidersHorizontal, X } from "lucide-react";
 import { usePip } from "./player/FloatingPlayer";
+import { isLocal } from "@/lib/localMusic";
 import { usePlayer } from "@/context/PlayerContext";
 import { useResource } from "@/lib/api";
 import { useArtworkColor } from "@/lib/color";
@@ -28,7 +29,7 @@ const TABS: { id: SideTab; label: string; Icon: typeof MicVocal }[] = [
 ];
 
 function RelatedView({ videoId }: { videoId: string }) {
-  const res = useResource<{ shelves: Shelf[] }>(`/api/related?videoId=${encodeURIComponent(videoId)}`, 10 * 60_000);
+  const res = useResource<{ shelves: Shelf[] }>(isLocal(videoId) ? null : `/api/related?videoId=${encodeURIComponent(videoId)}`, 10 * 60_000);
   if (res.loading && !res.data) return <RailSkeleton count={4} />;
   if (res.error) return <ErrorState message={res.error} onRetry={res.reload} />;
   const shelves = res.data?.shelves || [];
@@ -170,8 +171,8 @@ function FullscreenInner({
               }
             }}
             aria-pressed={pip.active}
-            aria-label="Pemutar mengambang"
-            title="Pemutar mengambang"
+            aria-label="Widget mengambang"
+            title="Widget mengambang"
           >
             <PictureInPicture2 size={22} />
           </button>

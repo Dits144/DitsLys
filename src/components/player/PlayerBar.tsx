@@ -114,8 +114,8 @@ export function PlayerBar() {
             onClick={() => (pip.active ? pip.close() : pip.open())}
             aria-pressed={pip.active}
             disabled={!currentTrack}
-            aria-label="Pemutar mengambang"
-            title="Pemutar mengambang"
+            aria-label="Widget mengambang"
+            title="Widget mengambang"
           >
             <PictureInPicture2 size={18} />
           </button>

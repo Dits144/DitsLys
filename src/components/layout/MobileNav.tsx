@@ -8,7 +8,7 @@ import { usePageMetaValue } from "./PageMeta";
 const ITEMS: { view: View; label: string; Icon: typeof Home; match: View["name"][] }[] = [
   { view: { name: "home" }, label: "Beranda", Icon: Home, match: ["home", "charts"] },
   { view: { name: "search" }, label: "Cari", Icon: Search, match: ["search"] },
-  { view: { name: "library" }, label: "Koleksi", Icon: Library, match: ["library", "liked", "recent", "playlist"] },
+  { view: { name: "library" }, label: "Koleksi", Icon: Library, match: ["library", "liked", "recent", "playlist", "mymusic"] },
   { view: { name: "profile" }, label: "Profil", Icon: User, match: ["profile"] },
 ];
 

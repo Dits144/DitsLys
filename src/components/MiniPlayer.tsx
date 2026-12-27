@@ -59,8 +59,8 @@ export function MiniPlayer() {
             className={`icon-btn ${pip.active ? "is-on" : ""}`}
             onClick={() => (pip.active ? pip.close() : pip.open())}
             aria-pressed={pip.active}
-            aria-label="Pemutar mengambang"
-            title="Pemutar mengambang"
+            aria-label="Widget mengambang"
+            title="Widget mengambang"
           >
             <PictureInPicture2 size={20} />
           </button>

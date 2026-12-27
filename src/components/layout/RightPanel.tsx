@@ -2,6 +2,7 @@
 
 import React, { useRef } from "react";
 import { ListMusic, Maximize2, X } from "lucide-react";
+import { isLocal } from "@/lib/localMusic";
 import { usePlayer } from "@/context/PlayerContext";
 import { useResource } from "@/lib/api";
 import { useRouter } from "@/lib/router";
@@ -49,7 +50,7 @@ function LyricPreview({ onOpen }: { onOpen: () => void }) {
 }
 
 function RelatedSongs({ videoId }: { videoId: string }) {
-  const res = useResource<{ shelves: Shelf[] }>(`/api/related?videoId=${encodeURIComponent(videoId)}`, 10 * 60_000);
+  const res = useResource<{ shelves: Shelf[] }>(isLocal(videoId) ? null : `/api/related?videoId=${encodeURIComponent(videoId)}`, 10 * 60_000);
   const items = (res.data?.shelves || []).flatMap((s) => s.items).filter(isPlayable).slice(0, 6);
   if (!items.length) return null;
   const tracks = items.map(shelfItemToTrack);

@@ -18,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { isLocal } from "@/lib/localMusic";
 import { useRouter } from "@/lib/router";
 import { useAppUI, type MenuTarget } from "../AppUI";
 import { useFocusTrap } from "../ui/Dialog";
@@ -262,6 +263,27 @@ function MenuBody({
             }}
           />
         )}
+        {isLocal(track.id) ? (
+          <Item
+            icon={<Trash2 size={18} aria-hidden />}
+            tone="danger"
+            label="Hapus dari Musik Saya"
+            onSelect={async () => {
+              onClose();
+              const ok = await confirm({
+                title: `Hapus “${track.title}”?`,
+                body: "Salinan lagu di DitsLys akan dihapus dari perangkat ini. File aslimu di aplikasi File tidak berubah.",
+                confirmLabel: "Hapus",
+                danger: true,
+              });
+              if (!ok) return;
+              await player.deleteLocalTrack(track.id).then(
+                () => player.showIslandToast("Dihapus dari Musik Saya"),
+                () => player.showIslandToast("Lagu tidak bisa dihapus. Coba lagi.")
+              );
+            }}
+          />
+        ) : (
         <Item
           icon={<Share2 size={18} aria-hidden />}
           label={sheet && typeof navigator !== "undefined" && "share" in navigator ? "Bagikan" : "Salin link lagu"}
@@ -280,6 +302,7 @@ function MenuBody({
             }
           }}
         />
+        )}
       </>
     );
   }

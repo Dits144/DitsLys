@@ -108,9 +108,10 @@ export function InstallGuide() {
             <Step n={4}>Buka DitsLys dari ikon di layar utama.</Step>
           </ol>
           <div className="guide__limits">
-            <strong>Yang perlu diketahui di iPhone:</strong> saat dipasang ke layar utama, iOS menghentikan suara ketika layar
-            dikunci atau aplikasi ditinggal. Ini batasan iOS untuk aplikasi web. Kalau kamu ingin musik tetap jalan di latar
-            belakang, putar DitsLys langsung di Safari.
+            <strong>Yang perlu diketahui di iPhone:</strong> iOS menghentikan lagu YouTube ketika layar dikunci atau aplikasi
+            ditinggal. Buka widget sebelum keluar, lalu ketuk ▶ di widget kalau lagunya terjeda. Supaya musik pasti tetap
+            jalan, tambahkan file lagumu di Koleksi → Musik Saya. File tersimpan terpisah untuk
+            Safari dan ikon layar utama, jadi tambahkan dari ikon DitsLys.
           </div>
         </div>
       ) : (
@@ -231,7 +232,7 @@ export function NetworkStatus() {
   return (
     <div className="net-banner" role="status">
       <WifiOff size={16} aria-hidden />
-      <span>Kamu offline. Koleksi tetap bisa dibuka; memutar lagu butuh internet.</span>
+      <span>Kamu offline. Musik Saya tetap bisa diputar; lagu lain butuh internet.</span>
     </div>
   );
 }

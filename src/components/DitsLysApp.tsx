@@ -20,6 +20,7 @@ import { HomeView } from "./views/HomeView";
 import { SearchView } from "./views/SearchView";
 import { LibraryView } from "./views/LibraryView";
 import { BrowseView } from "./views/BrowseView";
+import { MyMusicView } from "./views/MyMusicView";
 import { LikedView, PlaylistView, RecentView } from "./views/LocalViews";
 import { SHORTCUTS } from "./views/ProfileView";
 import { PwaProvider } from "./pwa/PwaProvider";
@@ -68,6 +69,8 @@ function Routes({ onShortcuts }: { onShortcuts: () => void }) {
       return <LikedView />;
     case "recent":
       return <RecentView />;
+    case "mymusic":
+      return <MyMusicView />;
     case "charts":
       return <ChartsView />;
     case "profile":

@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Keyboard, Link2, Smartphone, Upload } from "lucide-react";
 import { usePwa } from "../pwa/PwaProvider";
 import { usePlayer } from "@/context/PlayerContext";
+import { useLocalMusic, withLocalCovers } from "@/lib/localMusic";
 import { storage } from "@/lib/storage";
 import { useRouter } from "@/lib/router";
 import type { PlayStats } from "@/types/music";
@@ -27,10 +28,11 @@ export function ProfileView({ onShortcuts }: { onShortcuts: () => void }) {
 
   useEffect(() => setStats(storage.getStats()), [history, favorites]);
 
-  const topTracks = useMemo(
-    () => Object.values(stats.trackCounts).sort((a, b) => b.count - a.count).slice(0, 10),
-    [stats]
-  );
+  const own = useLocalMusic().tracks;
+  const topTracks = useMemo(() => {
+    const top = Object.values(stats.trackCounts).sort((a, b) => b.count - a.count).slice(0, 10);
+    return withLocalCovers(top.map((t) => t.track), own);
+  }, [stats, own]);
   const topArtists = useMemo(
     () => Object.values(stats.artistCounts).sort((a, b) => b.count - a.count).slice(0, 10),
     [stats]
@@ -133,7 +135,7 @@ export function ProfileView({ onShortcuts }: { onShortcuts: () => void }) {
               Paling sering diputar
             </h2>
           </div>
-          <TrackList tracks={topTracks.map((t) => t.track)} label="Paling sering diputar" />
+          <TrackList tracks={topTracks} label="Paling sering diputar" />
         </section>
       )}
 

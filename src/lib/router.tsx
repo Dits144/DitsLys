@@ -17,6 +17,7 @@ export type View =
   | { name: "liked" }
   | { name: "recent" }
   | { name: "charts" }
+  | { name: "mymusic" }
   | { name: "profile" }
   | { name: "download" }
   | { name: "browse"; id: string }
@@ -63,6 +64,7 @@ export function urlToView(search: string): View {
     case "liked":
     case "recent":
     case "charts":
+    case "mymusic":
     case "profile":
     case "download":
       return { name: v };

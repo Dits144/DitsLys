@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Clock3, Heart, LayoutGrid, Link2, List, Loader2, Play, Plus, Search } from "lucide-react";
+import { Clock3, FileMusic, Heart, LayoutGrid, Link2, List, Loader2, Play, Plus, Search } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { useLocalMusic } from "@/lib/localMusic";
 import { useRouter, type LibraryTab, type View } from "@/lib/router";
 import { useAppUI } from "../AppUI";
 import { usePageMeta } from "../layout/PageMeta";
@@ -17,7 +18,7 @@ type Entry = {
   view: View;
   title: string;
   sub: string;
-  kind: "liked" | "recent" | "local" | "artist" | "album" | "playlist";
+  kind: "liked" | "recent" | "mymusic" | "local" | "artist" | "album" | "playlist";
   art?: string;
   localId?: string;
   sortTime: number;
@@ -38,6 +39,7 @@ export function LibraryView() {
   const { prefs, setPrefs, prompt, openMenu } = useAppUI();
   const { play: playCollection, busyId } = usePlayCollection();
   const [q, setQ] = useState("");
+  const mine = useLocalMusic().tracks;
   const [importOpen, setImportOpen] = useState(false);
   const tab: LibraryTab = view.name === "library" ? view.tab || "all" : "all";
   usePageMeta("Koleksi Kamu");
@@ -54,6 +56,16 @@ export function LibraryView() {
         sortTime: Infinity,
         pinned: true,
         card: { id: "liked", type: "playlist", title: "Lagu yang Disukai", subtitle: `${favorites.length} lagu`, thumbnail: "" },
+      });
+      list.push({
+        key: "mymusic",
+        view: { name: "mymusic" },
+        title: "Musik Saya",
+        sub: mine.length ? `${mine.length} file di perangkat ini` : "Tambahkan file musikmu",
+        kind: "mymusic",
+        sortTime: Infinity,
+        pinned: true,
+        card: { id: "mymusic", type: "playlist", title: "Musik Saya", subtitle: `${mine.length} lagu`, thumbnail: "" },
       });
       if (history.length) {
         list.push({
@@ -102,7 +114,7 @@ export function LibraryView() {
     const rest = filtered.filter((e) => !e.pinned);
     rest.sort((a, b) => (prefs.librarySort === "alpha" ? a.title.localeCompare(b.title, "id") : b.sortTime - a.sortTime));
     return [...pinned, ...rest];
-  }, [tab, favorites.length, history.length, playlists, saved, q, prefs.librarySort]);
+  }, [tab, favorites.length, history.length, mine.length, playlists, saved, q, prefs.librarySort]);
 
   const create = async () => {
     const name = await prompt({
@@ -120,7 +132,10 @@ export function LibraryView() {
   const playEntry = (e: Entry) => {
     if (e.kind === "liked" && favorites[0]) playTrack(favorites[0], favorites);
     else if (e.kind === "recent" && history[0]) playTrack(history[0], history);
-    else if (e.kind === "local") {
+    else if (e.kind === "mymusic") {
+      if (mine[0]) playTrack(mine[0], mine);
+      else navigate({ name: "mymusic" });
+    } else if (e.kind === "local") {
       const pl = playlists.find((p) => p.id === e.localId);
       if (pl?.tracks[0]) playTrack(pl.tracks[0], pl.tracks);
     } else playCollection(e.key);
@@ -141,6 +156,12 @@ export function LibraryView() {
       return (
         <span className={`${cls} is-liked`} style={{ display: "grid", placeItems: "center", background: "var(--accent)", color: "var(--on-accent)" }}>
           <Heart size={size ? size / 2.4 : 48} fill="currentColor" aria-hidden />
+        </span>
+      );
+    if (e.kind === "mymusic")
+      return (
+        <span className={cls} style={{ display: "grid", placeItems: "center", color: "var(--accent)" }}>
+          <FileMusic size={size ? size / 2.4 : 48} aria-hidden />
         </span>
       );
     if (e.kind === "recent")

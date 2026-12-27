@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Heart } from "lucide-react";
+import { FileMusic, Heart } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { useResource } from "@/lib/api";
 import { greeting } from "@/lib/music";
+import { isLocal, useLocalMusic } from "@/lib/localMusic";
 import { useRouter } from "@/lib/router";
 import type { Shelf, Track } from "@/types/music";
 import { useAppUI } from "../AppUI";
@@ -104,7 +105,8 @@ export function HomeView() {
 
   const home = useResource<{ shelves: Shelf[] }>("/api/home", 10 * 60_000);
   const charts = useResource<{ shelves: Shelf[] }>("/api/charts", 30 * 60_000);
-  const seed = history[0];
+  const mine = useLocalMusic();
+  const seed = history.find((t) => !isLocal(t.id)); // recommendations need a YouTube song
   const mix = useResource<{ tracks: Track[] }>(
     seed ? `/api/next?videoId=${encodeURIComponent(seed.id)}` : null,
     15 * 60_000
@@ -121,6 +123,24 @@ export function HomeView() {
       </div>
 
       <Shortcuts />
+
+      {mine.tracks.length > 0 ? (
+        <MusicSection
+          title="Musik Saya"
+          subtitle="Tetap jalan saat layar dikunci"
+          action={
+            <button className="link-btn" onClick={() => navigate({ name: "mymusic" })}>
+              Lihat semua
+            </button>
+          }
+        >
+          <TrackCards tracks={mine.tracks.slice(0, 20)} />
+        </MusicSection>
+      ) : (
+        <button className="btn btn--outline" style={{ marginBottom: 24 }} onClick={() => navigate({ name: "mymusic" })}>
+          <FileMusic size={18} aria-hidden /> Putar file musikmu di latar belakang
+        </button>
+      )}
 
       {/* Reserve the slot while loading so later sections don't jump (CLS). */}
       {seed && mix.loading && !mix.data && <RailSkeleton withSub />}

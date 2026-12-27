@@ -80,6 +80,12 @@ export const storage = {
     return next;
   },
 
+  removeFromHistory: (id: string) => {
+    const next = readJson<Track[]>(KEYS.history, []).filter((t) => t.id !== id);
+    writeJson(KEYS.history, next);
+    return next;
+  },
+
   getStats: (): PlayStats =>
     readJson<PlayStats>(KEYS.stats, {
       totalPlays: 0,
@@ -103,6 +109,13 @@ export const storage = {
     };
     writeJson(KEYS.stats, stats);
     return stats;
+  },
+
+  removeFromStats: (id: string) => {
+    const stats = storage.getStats();
+    if (!stats.trackCounts[id]) return;
+    delete stats.trackCounts[id];
+    writeJson(KEYS.stats, stats);
   },
 
   addListeningSeconds: (sec: number) => {

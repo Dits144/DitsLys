@@ -10,6 +10,16 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { AudioEngine } from "@/lib/audioEngine";
+import {
+  isLocal,
+  loadLocalMusic,
+  otherLocalTracks,
+  removeLocalTrack,
+  UNKNOWN_ARTIST,
+  useLocalMusic,
+  withLocalCovers,
+} from "@/lib/localMusic";
 import { storage, type SavedCollection } from "@/lib/storage";
 import type {
   LocalPlaylist,
@@ -67,8 +77,6 @@ declare global {
 interface PlayerContextValue {
   currentTrack: Track | null;
   isPlaying: boolean;
-  /** True while the listener wants music, even if the phone paused it on its own. */
-  wantsPlay: () => boolean;
   isLoading: boolean;
   playbackNotice: string | null;
   volume: number;
@@ -103,6 +111,9 @@ interface PlayerContextValue {
   openNowPlayingTab: (tab: NowPlayingTab) => void;
   playTrack: (track: Track, list?: Track[]) => void;
   togglePlay: () => void;
+  /** Explicit intent, safe to repeat: used by the lock screen and the widget. */
+  userPlay: () => void;
+  userPause: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
   seekTo: (sec: number) => void;
@@ -137,6 +148,8 @@ interface PlayerContextValue {
   toggleSaved: (col: Omit<SavedCollection, "savedAt">) => void;
   toggleTheme: () => void;
   refreshLibrary: () => void;
+  /** Delete one of the listener's own files, everywhere it is listed. */
+  deleteLocalTrack: (id: string) => Promise<void>;
 }
 
 /* ------------------------------------------------------------------
@@ -203,8 +216,14 @@ function hashHue(str: string): number {
 }
 
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
+  /** The player in use for the current song: the YouTube iframe or the native audio element. */
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const playerReadyRef = useRef<boolean>(false);
+  const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const ytReadyRef = useRef<boolean>(false);
+  const audioRef = useRef<AudioEngine | null>(null);
+  /** Own files that failed in a row; stops auto-skip from running through a whole queue. */
+  const audioFailsRef = useRef(0);
   const ytHostRef = useRef<HTMLDivElement | null>(null);
   const pendingTrackRef = useRef<Track | null>(null);
   const currentTrackRef = useRef<Track | null>(null);
@@ -218,7 +237,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** What the listener asked for (true = play). Lets us tell a user pause from a system pause. */
   const wantPlayRef = useRef(false);
 
-  const wantsPlay = useCallback(() => wantPlayRef.current, []);
+  /** Background resume attempts since the app was hidden or the listener last pressed play. */
+  const bgTriesRef = useRef(0);
 
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -254,10 +274,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricOffset, setLyricOffset] = useState(0);
 
-  const [favorites, setFavorites] = useState<Track[]>([]);
-  const [playlists, setPlaylists] = useState<LocalPlaylist[]>([]);
+  const local = useLocalMusic();
+  const [rawFavorites, setFavorites] = useState<Track[]>([]);
+  const [rawPlaylists, setPlaylists] = useState<LocalPlaylist[]>([]);
   const [saved, setSaved] = useState<SavedCollection[]>([]);
-  const [history, setHistory] = useState<Track[]>([]);
+  const [rawHistory, setHistory] = useState<Track[]>([]);
+  const favorites = useMemo(() => withLocalCovers(rawFavorites, local.tracks), [rawFavorites, local.tracks]);
+  const history = useMemo(() => withLocalCovers(rawHistory, local.tracks), [rawHistory, local.tracks]);
+  const playlists = useMemo(
+    () => rawPlaylists.map((p) => ({ ...p, tracks: withLocalCovers(p.tracks, local.tracks) })),
+    [rawPlaylists, local.tracks]
+  );
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>("song");
@@ -268,7 +295,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (m || v === 0) {
       p.setVolume?.(0);
     } else {
-      p.unMute?.();
+      // An unmute without a tap can make an iPhone stop the song.
+      if (!isIOS() || p === audioRef.current) p.unMute?.();
       p.setVolume?.(v);
     }
   }, []);
@@ -283,6 +311,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Init stored prefs & theme
   useEffect(() => {
     refreshLibrary();
+    loadLocalMusic();
     setAutoplay(storage.getBool("autoplay", true));
     setSponsorBlock(storage.getBool("sponsorBlock", true));
     setKaraoke(storage.getBool("karaoke", false));
@@ -306,17 +335,68 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     );
   }, [currentTrack]);
 
+  /** Point playerRef at the right player for this song and silence the other one. */
+  const selectPlayer = useCallback((track: Track) => {
+    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+    if (isLocal(track.id)) {
+      if (!audioRef.current) {
+        audioRef.current = new AudioEngine(
+          (state) => {
+            if (state === 1) {
+              audioFailsRef.current = 0;
+              setIsPlaying(true);
+              setIsLoading(false);
+              setPlaybackNotice(null);
+            } else if (state === 2) {
+              // Paused by the listener or the phone (a call, headphones unplugged): stay paused.
+              wantPlayRef.current = false;
+              setIsPlaying(false);
+              setIsLoading(false);
+            } else if (state === 3) {
+              setIsLoading(true);
+            } else if (state === 0) {
+              setIsPlaying(false);
+              wantPlayRef.current = false;
+              nextTrackRef.current();
+            }
+          },
+          () => {
+            setIsLoading(false);
+            setIsPlaying(false);
+            audioFailsRef.current += 1;
+            wantPlayRef.current = false;
+            setPlaybackNotice("File lagu ini tidak ada di perangkat ini.");
+            if (audioFailsRef.current <= 3) nextTrackRef.current();
+          }
+        );
+      }
+      pendingTrackRef.current = null;
+      if (ytReadyRef.current) ytPlayerRef.current?.pauseVideo();
+      playerRef.current = audioRef.current;
+      playerReadyRef.current = true;
+      // iOS 16.4+: treat this as music, so it also plays with the silent switch on.
+      if (session) session.type = "playback";
+    } else {
+      audioRef.current?.release();
+      audioFailsRef.current = 0;
+      playerRef.current = ytPlayerRef.current;
+      playerReadyRef.current = ytReadyRef.current;
+      if (session) session.type = "auto";
+    }
+  }, []);
+
   // Load YouTube IFrame API once
   useEffect(() => {
     if (typeof window === "undefined") return;
 
     const initPlayer = () => {
-      if (playerRef.current || !ytHostRef.current || !window.YT?.Player) return;
+      if (ytPlayerRef.current || !ytHostRef.current || !window.YT?.Player) return;
+      const active = () => !isLocal(currentTrackRef.current?.id);
       // iOS judges by size and position whether a video is real content. A small off-screen
       // frame is more likely to be stopped, so there it sits behind the app at full size.
       const ios = isIOS();
       if (ios) ytHostRef.current.parentElement?.classList.add("yt-host--ios");
-      playerRef.current = new window.YT.Player(ytHostRef.current, {
+      ytPlayerRef.current = new window.YT.Player(ytHostRef.current, {
         height: ios ? "720" : "240",
         width: ios ? "720" : "240",
         playerVars: {
@@ -331,7 +411,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         },
         events: {
           onReady: (e) => {
-            playerReadyRef.current = true;
+            ytReadyRef.current = true;
+            if (active()) {
+              playerRef.current = ytPlayerRef.current;
+              playerReadyRef.current = true;
+            }
             // Let the embedded player autoplay the next song and keep playing in picture-in-picture
             try {
               const frame = (e.target as unknown as { getIframe?: () => HTMLIFrameElement }).getIframe?.();
@@ -349,6 +433,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           },
           onStateChange: (e) => {
             // 0=ENDED, 1=PLAYING, 2=PAUSED, 3=BUFFERING
+            if (!active()) {
+              if (e.data === 1) ytPlayerRef.current?.pauseVideo(); // was still loading when the song changed
+              return;
+            }
             if (e.data === 1) {
               applyVolume(playerRef.current);
               setIsPlaying(true);
@@ -366,6 +454,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
           },
           onError: async () => {
+            if (!active()) return;
             const track = currentTrackRef.current;
             const p = playerRef.current;
             if (!track || !p || !playerReadyRef.current) {
@@ -450,7 +539,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
     loadScript();
     const onOnline = () => {
-      if (!playerRef.current) loadScript();
+      if (!ytPlayerRef.current) loadScript();
     };
     window.addEventListener("online", onOnline);
     window.addEventListener("ditslys:online", onOnline);
@@ -469,9 +558,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const fetchLyricsForTrack = useCallback((track: Track, durSec?: number) => {
     setLyricsLoading(true);
     const lp = new URLSearchParams({
-      videoId: track.id,
+      videoId: isLocal(track.id) ? "" : track.id, // YouTube Music lyrics need a YouTube id
       title: track.title,
-      artist: track.artist,
+      artist: track.artist === UNKNOWN_ARTIST ? "" : track.artist,
     });
     const effectiveDur = durSec && durSec > 0 ? durSec : track.durationSec;
     if (effectiveDur && effectiveDur > 0) {
@@ -514,7 +603,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // Lock screen / Control Center progress, once per second
         const whole = Math.floor(t);
         // (iOS takes this from the YouTube player itself)
-        if (whole !== lastPositionSec && "mediaSession" in navigator && navigator.mediaSession.setPositionState && !isIOS()) {
+        if (whole !== lastPositionSec && "mediaSession" in navigator && navigator.mediaSession.setPositionState && (!isIOS() || isLocal(ct?.id))) {
           lastPositionSec = whole;
           try {
             navigator.mediaSession.setPositionState({
@@ -568,7 +657,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setPlainLyrics(null);
       setLyricsSource("none");
       setLyricsNote(null);
-      setLyricOffset(storage.getLyricOffset(karaokeRef.current ? `${track.id}:k` : track.id));
+      setLyricOffset(storage.getLyricOffset(karaokeRef.current && !isLocal(track.id) ? `${track.id}:k` : track.id));
       lyricsFetchedDurRef.current = track.durationSec ? track.id : "";
       segmentsRef.current = [];
       lastSkippedRef.current = -1;
@@ -576,10 +665,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // Fetch Lyrics (LRCLIB strict match + YT Music native fallback)
       fetchLyricsForTrack(track, track.durationSec);
 
+      // Own files: no YouTube lookups; continue with the listener's other songs.
+      if (isLocal(track.id)) {
+        setRadioQueue(otherLocalTracks(track.id));
+        return;
+      }
+
       // Fetch SponsorBlock
       fetch(`/api/sponsorblock?videoId=${encodeURIComponent(track.id)}`)
         .then((r) => r.json())
         .then((d) => {
+          if (currentTrackRef.current?.id !== track.id) return;
           segmentsRef.current = Array.isArray(d.segments) ? d.segments : [];
         })
         .catch(() => {});
@@ -588,7 +684,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       fetch(`/api/next?videoId=${encodeURIComponent(track.id)}`)
         .then((r) => r.json())
         .then((d) => {
-          if (Array.isArray(d.tracks)) setRadioQueue(d.tracks);
+          if (currentTrackRef.current?.id === track.id && Array.isArray(d.tracks)) setRadioQueue(d.tracks);
         })
         .catch(() => {});
     },
@@ -640,6 +736,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       triedIdsRef.current = [track.id];
       fallbackQueueRef.current = [];
       setPlaybackNotice(null);
+      selectPlayer(track);
       setCurrentTrack(track);
       setProgress({ currentTime: 0, duration: track.durationSec || 0 });
       setIsLoading(true);
@@ -650,7 +747,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (playerRef.current && playerReadyRef.current) {
         applyVolume(playerRef.current);
-        if (karaokeRef.current) {
+        if (karaokeRef.current && !isLocal(track.id)) {
           loadKaraokeSource(track, 0);
         } else {
           playerRef.current.loadVideoById(track.id);
@@ -663,7 +760,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       loadTrackMetadata(track);
     },
-    [applyVolume, loadKaraokeSource, loadTrackMetadata]
+    [applyVolume, loadKaraokeSource, loadTrackMetadata, selectPlayer]
   );
 
   const playTrack = useCallback(
@@ -677,6 +774,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     },
     [startPlayback]
   );
+
+  const userPlay = useCallback(() => {
+    if (!currentTrackRef.current || !playerReadyRef.current) return;
+    wantPlayRef.current = true;
+    bgTriesRef.current = 0;
+    playerRef.current?.playVideo();
+    // In the background the phone may refuse; let the player report the real state there.
+    if (!document.hidden) setIsPlaying(true);
+  }, []);
+
+  const userPause = useCallback(() => {
+    wantPlayRef.current = false;
+    if (playerReadyRef.current) playerRef.current?.pauseVideo();
+    setIsPlaying(false);
+  }, []);
 
   const togglePlay = useCallback(() => {
     const p = playerRef.current;
@@ -705,6 +817,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!p || !playerReadyRef.current || !track || !wantPlayRef.current) return;
       const state = (p as unknown as { getPlayerState?: () => number }).getPlayerState?.();
       if (state === 1 || state === 0) return; // already playing, or the song ended
+      if (isLocal(track.id) && (reason === "online" || state === 3)) return; // files don't need the network
       const at = progressState.currentTime;
       if (reason === "online" && (state === undefined || state === -1 || state === 5 || state === 3)) {
         setPlaybackNotice("Koneksi kembali, melanjutkan lagu…");
@@ -721,27 +834,27 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setTimeout(() => resume("online"), 800);
     };
     const onOffline = () => {
-      if (currentTrackRef.current) setPlaybackNotice("Offline: lagu berlanjut saat koneksi kembali");
+      if (currentTrackRef.current && !isLocal(currentTrackRef.current.id)) setPlaybackNotice("Offline: lagu berlanjut saat koneksi kembali");
     };
     /* While the app is hidden (another app open, screen off, floating player showing),
      * some browsers pause the YouTube iframe on their own. If the listener did not pause
      * it, retry every 1.2 s, capped at 20 tries per hidden spell so a browser that blocks
      * background media is not hammered. Any deliberate pause clears wantPlayRef first. */
-    let bgTries = 0;
     const keepPlaying = () => {
       if (!document.hidden) {
-        bgTries = 0;
+        bgTriesRef.current = 0;
         return;
       }
       const p = playerRef.current;
       if (!p || !playerReadyRef.current || !currentTrackRef.current || !wantPlayRef.current) return;
+      if (isLocal(currentTrackRef.current.id)) return; // native audio keeps itself going
       const state = (p as unknown as { getPlayerState?: () => number }).getPlayerState?.();
       if (state === 1) {
-        bgTries = 0;
+        bgTriesRef.current = 0;
         return;
       }
-      if (state === 0 || bgTries >= 20) return; // ended: the queue logic takes over
-      bgTries++;
+      if (state === 0 || bgTriesRef.current >= 20) return; // ended: the queue logic takes over
+      bgTriesRef.current++;
       try {
         p.playVideo();
       } catch {
@@ -752,7 +865,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // The phone may freeze the page soon after it is hidden, so don't wait for the first tick.
     const onHidden = () => {
       if (!document.hidden) return;
-      bgTries = 0;
+      bgTriesRef.current = 0;
       for (const ms of [0, 150, 400, 800]) window.setTimeout(keepPlaying, ms);
     };
     document.addEventListener("visibilitychange", onHidden);
@@ -773,7 +886,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [applyVolume]);
 
   const nextTrack = useCallback(() => {
-    if (repeat === "one" && currentTrack) {
+    if (repeat === "one" && currentTrack && audioFailsRef.current === 0) {
       wantPlayRef.current = true;
       playerRef.current?.seekTo(0, true);
       playerRef.current?.playVideo();
@@ -837,26 +950,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // action not supported on this browser
       }
     };
-    safe("play", () => {
-      wantPlayRef.current = true;
-      playerRef.current?.playVideo();
-      setIsPlaying(true);
-    });
-    safe("pause", () => {
-      wantPlayRef.current = false;
-      playerRef.current?.pauseVideo();
-      setIsPlaying(false);
-    });
-    if (isIOS()) {
+    safe("play", userPlay);
+    safe("pause", userPause);
+    if (isIOS() && !isLocal(currentTrack.id)) {
+      for (const a of ["stop", "seekto", "seekbackward", "seekforward"] as MediaSessionAction[]) safe(a, null);
       safe("nexttrack", () => nextTrack());
       safe("previoustrack", () => prevTrack());
       return;
     }
-    safe("stop", () => {
-      wantPlayRef.current = false;
-      playerRef.current?.pauseVideo();
-      setIsPlaying(false);
-    });
+    safe("stop", userPause);
     safe("nexttrack", () => nextTrack());
     safe("previoustrack", () => prevTrack());
     safe("seekto", (d) => {
@@ -873,10 +975,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const t = (playerRef.current?.getCurrentTime?.() || 0) + (d.seekOffset || 10);
       playerRef.current?.seekTo(t, true);
     });
-  }, [currentTrack, nextTrack, prevTrack]);
+  }, [currentTrack, nextTrack, prevTrack, userPlay, userPause]);
 
   useEffect(() => {
-    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || isIOS()) return;
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (isIOS() && !isLocal(currentTrack?.id)) {
+      navigator.mediaSession.playbackState = "none"; // YouTube's own player reports it
+      return;
+    }
     navigator.mediaSession.playbackState = currentTrack ? (isPlaying ? "playing" : "paused") : "none";
   }, [currentTrack, isPlaying]);
 
@@ -982,6 +1088,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleKaraoke = useCallback(() => {
+    if (isLocal(currentTrackRef.current?.id)) {
+      showIslandToast("Versi tanpa vokal hanya ada untuk lagu YouTube");
+      return;
+    }
     const n = !karaokeRef.current;
     karaokeRef.current = n;
     setKaraoke(n);
@@ -1026,7 +1136,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const offsetKey = () => {
     const t = currentTrackRef.current;
-    return t ? (karaokeRef.current ? `${t.id}:k` : t.id) : "";
+    return t ? (karaokeRef.current && !isLocal(t.id) ? `${t.id}:k` : t.id) : "";
   };
   const adjustLyricOffset = useCallback((delta: number) => {
     setLyricOffset((prev) => {
@@ -1132,6 +1242,31 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const deleteLocalTrack = useCallback(async (id: string) => {
+    if (currentTrackRef.current?.id === id) {
+      wantPlayRef.current = false;
+      audioRef.current?.release();
+      currentTrackRef.current = null;
+      setCurrentTrack(null);
+      setIsPlaying(false);
+      setIsLoading(false);
+      setProgress({ currentTime: 0, duration: 0 });
+      setNowPlayingOpen(false);
+    }
+    await removeLocalTrack(id);
+    const keep = (t: Track) => t.id !== id;
+    const favs = storage.getFavorites().filter(keep);
+    const lists = storage.getPlaylists().map((p) => ({ ...p, tracks: p.tracks.filter(keep) }));
+    storage.setFavorites(favs);
+    storage.setPlaylists(lists);
+    setFavorites(favs);
+    setPlaylists(lists);
+    storage.removeFromStats(id); // before setHistory: the profile re-reads the stats then
+    setHistory(storage.removeFromHistory(id));
+    setQueue((q) => q.filter(keep));
+    setRadioQueue((q) => q.filter(keep));
+  }, []);
+
   const isSaved = useCallback((id: string) => saved.some((s) => s.id === id), [saved]);
 
   const toggleSaved = useCallback((col: Omit<SavedCollection, "savedAt">) => {
@@ -1158,7 +1293,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     () => ({
       currentTrack,
       isPlaying,
-      wantsPlay,
       isLoading,
       playbackNotice,
       queue,
@@ -1190,6 +1324,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       openNowPlayingTab,
       playTrack,
       togglePlay,
+      userPlay,
+      userPause,
       nextTrack,
       prevTrack,
       seekTo,
@@ -1221,6 +1357,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       toggleSaved,
       toggleTheme,
       refreshLibrary,
+      deleteLocalTrack,
       volume,
       muted,
       seekBy,
@@ -1228,7 +1365,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       toggleMute,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentTrack, isPlaying, wantsPlay, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, volume, muted, seekBy, setVolume, toggleMute]
+    [currentTrack, isPlaying, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, userPlay, userPause, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, deleteLocalTrack, volume, muted, seekBy, setVolume, toggleMute]
   );
 
   return (
