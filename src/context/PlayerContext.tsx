@@ -11,6 +11,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { AudioEngine } from "@/lib/audioEngine";
+import { endBackgroundLog, logBackground, startBackgroundLog } from "@/lib/backgroundLog";
 import {
   isLocal,
   loadLocalMusic,
@@ -77,6 +78,10 @@ declare global {
 interface PlayerContextValue {
   currentTrack: Track | null;
   isPlaying: boolean;
+  /** True while the listener wants music, even if the phone paused it on its own. */
+  wantsPlay: () => boolean;
+  /** Called at the very start of each song, still inside the tap when there was one. */
+  onSongStartRef: React.RefObject<((track: Track) => void) | null>;
   isLoading: boolean;
   playbackNotice: string | null;
   volume: number;
@@ -203,7 +208,7 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 const SPEEDS = [1, 1.25, 1.5, 2, 0.5, 0.75];
 
 /** iPhone / iPad, including iPads that report themselves as a Mac. */
-function isIOS(): boolean {
+export function isIOS(): boolean {
   return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
@@ -237,6 +242,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** What the listener asked for (true = play). Lets us tell a user pause from a system pause. */
   const wantPlayRef = useRef(false);
 
+  const onSongStartRef = useRef<((track: Track) => void) | null>(null);
+  const wantsPlay = useCallback(() => wantPlayRef.current, []);
   /** Background resume attempts since the app was hidden or the listener last pressed play. */
   const bgTriesRef = useRef(0);
 
@@ -437,6 +444,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               if (e.data === 1) ytPlayerRef.current?.pauseVideo(); // was still loading when the song changed
               return;
             }
+            logBackground(`YouTube: ${({ 0: "selesai", 1: "main", 2: "dijeda", 3: "memuat" } as Record<number, string>)[e.data] || e.data}`);
             if (e.data === 1) {
               applyVolume(playerRef.current);
               setIsPlaying(true);
@@ -731,6 +739,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const startPlayback = useCallback(
     (track: Track) => {
+      onSongStartRef.current?.(track);
       currentTrackRef.current = track;
       wantPlayRef.current = true;
       triedIdsRef.current = [track.id];
@@ -840,7 +849,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
      * some browsers pause the YouTube iframe on their own. If the listener did not pause
      * it, retry every 1.2 s, capped at 20 tries per hidden spell so a browser that blocks
      * background media is not hammered. Any deliberate pause clears wantPlayRef first. */
-    const keepPlaying = () => {
+    const keepPlaying = (force = false) => {
       if (!document.hidden) {
         bgTriesRef.current = 0;
         return;
@@ -849,24 +858,40 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!p || !playerReadyRef.current || !currentTrackRef.current || !wantPlayRef.current) return;
       if (isLocal(currentTrackRef.current.id)) return; // native audio keeps itself going
       const state = (p as unknown as { getPlayerState?: () => number }).getPlayerState?.();
-      if (state === 1) {
+      // Right after leaving, the iframe may still report "playing" while the phone is pausing it.
+      if (state === 1 && !force) {
         bgTriesRef.current = 0;
         return;
       }
       if (state === 0 || bgTriesRef.current >= 20) return; // ended: the queue logic takes over
       bgTriesRef.current++;
+      logBackground(`coba putar (status ${state})`);
       try {
         p.playVideo();
       } catch {
         // player not ready
       }
     };
-    const bgTimer = window.setInterval(keepPlaying, 1200);
+    const bgTimer = window.setInterval(() => keepPlaying(), 1200);
     // The phone may freeze the page soon after it is hidden, so don't wait for the first tick.
     const onHidden = () => {
-      if (!document.hidden) return;
+      if (!document.hidden) {
+        endBackgroundLog("kembali ke aplikasi");
+        return;
+      }
       bgTriesRef.current = 0;
-      for (const ms of [0, 150, 400, 800]) window.setTimeout(keepPlaying, ms);
+      const track = currentTrackRef.current;
+      if (!track || !wantPlayRef.current) return;
+      const floating = Array.from(document.querySelectorAll("video")).some(
+        (v) => document.pictureInPictureElement === v || (v as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode === "picture-in-picture"
+      );
+      const ios = /OS (\d+[_.]\d+)/.exec(navigator.userAgent)?.[1].replace("_", ".") || "-";
+      startBackgroundLog(
+        `keluar | widget ${floating ? "terbuka" : "TIDAK terbuka"} | ${
+          window.matchMedia("(display-mode: standalone)").matches ? "ikon layar utama" : "tab browser"
+        } | iOS ${ios} | ${isLocal(track.id) ? "Musik Saya" : "YouTube"} | versi ${process.env.NEXT_PUBLIC_APP_VERSION || "dev"}`
+      );
+      for (const ms of [0, 150, 400, 800]) window.setTimeout(() => keepPlaying(true), ms);
     };
     document.addEventListener("visibilitychange", onHidden);
     document.addEventListener("visibilitychange", onVisible);
@@ -1293,6 +1318,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     () => ({
       currentTrack,
       isPlaying,
+      wantsPlay,
+      onSongStartRef,
       isLoading,
       playbackNotice,
       queue,
@@ -1365,7 +1392,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       toggleMute,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentTrack, isPlaying, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, userPlay, userPause, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, deleteLocalTrack, volume, muted, seekBy, setVolume, toggleMute]
+    [currentTrack, isPlaying, wantsPlay, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, userPlay, userPause, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, deleteLocalTrack, volume, muted, seekBy, setVolume, toggleMute]
   );
 
   return (

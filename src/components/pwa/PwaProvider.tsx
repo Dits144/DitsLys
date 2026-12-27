@@ -76,7 +76,7 @@ export function PwaProvider({
   isBusy,
 }: {
   children: React.ReactNode;
-  /** True while music is playing: updates are never applied then without the user's tap. */
+  /** True while music is playing or meant to be playing: updates are never applied then without the user's tap. */
   isBusy: () => boolean;
 }) {
   const [platform, setPlatform] = useState<Platform>({ os: "other", browser: "other" });

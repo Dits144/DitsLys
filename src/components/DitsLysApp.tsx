@@ -36,10 +36,12 @@ const DownloadView = dynamic(() => import("./views/DownloadView").then((m) => m.
 const ChartsView = dynamic(() => import("./views/ChartsView").then((m) => m.ChartsView), { ssr: false });
 
 export function DitsLysApp() {
-  const { isPlaying } = usePlayer();
+  const { isPlaying, wantsPlay } = usePlayer();
   const playingRef = useRef(isPlaying);
   playingRef.current = isPlaying;
-  const isBusy = useCallback(() => playingRef.current, []);
+  // Phones pause the song just before the app counts as hidden, so "not playing" is not enough:
+  // reloading for an update at that moment would end the song for good.
+  const isBusy = useCallback(() => playingRef.current || wantsPlay(), [wantsPlay]);
   return (
     <PwaProvider isBusy={isBusy}>
       <RouterProvider>

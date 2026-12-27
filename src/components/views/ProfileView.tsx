@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Keyboard, Link2, Smartphone, Upload } from "lucide-react";
 import { usePwa } from "../pwa/PwaProvider";
 import { usePlayer } from "@/context/PlayerContext";
+import { readBackgroundLog } from "@/lib/backgroundLog";
 import { useLocalMusic, withLocalCovers } from "@/lib/localMusic";
 import { storage } from "@/lib/storage";
 import { useRouter } from "@/lib/router";
@@ -29,6 +30,13 @@ export function ProfileView({ onShortcuts }: { onShortcuts: () => void }) {
   useEffect(() => setStats(storage.getStats()), [history, favorites]);
 
   const own = useLocalMusic().tracks;
+  const [bgLog, setBgLog] = useState("");
+  useEffect(() => {
+    const read = () => setBgLog(readBackgroundLog());
+    read();
+    document.addEventListener("visibilitychange", read);
+    return () => document.removeEventListener("visibilitychange", read);
+  }, []);
   const topTracks = useMemo(() => {
     const top = Object.values(stats.trackCounts).sort((a, b) => b.count - a.count).slice(0, 10);
     return withLocalCovers(top.map((t) => t.track), own);
@@ -171,6 +179,12 @@ export function ProfileView({ onShortcuts }: { onShortcuts: () => void }) {
             }
           />
         </div>
+        {bgLog && (
+          <details style={{ marginTop: 16 }}>
+            <summary>Catatan putar di latar belakang</summary>
+            <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: "var(--fs-14)", userSelect: "text", WebkitUserSelect: "text" }}>{bgLog}</pre>
+          </details>
+        )}
       </section>
 
       <section className="section" aria-labelledby="look-h">

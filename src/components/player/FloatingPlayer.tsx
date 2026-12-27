@@ -3,7 +3,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Heart, Pause, Play, SkipBack, SkipForward } from "lucide-react";
-import { formatTime, getProgressSnapshot, usePlayer, useProgressSelector } from "@/context/PlayerContext";
+import { formatTime, getProgressSnapshot, isIOS, usePlayer, useProgressSelector } from "@/context/PlayerContext";
+import { logBackground } from "@/lib/backgroundLog";
+import { isLocal } from "@/lib/localMusic";
 import type { LyricLine, Track } from "@/types/music";
 
 /**
@@ -19,6 +21,9 @@ import type { LyricLine, Track } from "@/types/music";
  * This window never carries the sound: that comes from the app's YouTube player, and the
  * browser/OS decides whether it may keep playing after leaving the app.
  */
+
+/** How long a song the phone paused gets to come back before the widget shows it as paused. */
+const RESUME_WINDOW_MS = 4000;
 
 type PipMode = "document" | "video" | "none";
 
@@ -243,13 +248,17 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     playing: player.isPlaying,
     play: player.userPlay,
     pause: player.userPause,
+    wants: player.wantsPlay,
     lyrics: player.lyrics,
     offset: player.lyricOffset,
+    toast: player.showIslandToast,
   };
   const stateRef = useRef(latest);
   stateRef.current = latest;
   const syncing = useRef(false);
   const lastSwitchRef = useRef(0);
+  /** The widget opened by itself, or the listener closed it: leave the choice to them from here on. */
+  const autoOpenedRef = useRef(false);
 
   useEffect(() => {
     const onSwitch = () => {
@@ -298,7 +307,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
           const v = videoRef.current;
           if (!v || !v.paused || !stateRef.current.playing || !isFloating(v)) return;
           // Leaving the app can pause this silent video by itself: restart it, don't stop the music.
-          if (Date.now() - lastSwitchRef.current < 1500) v.play().catch(() => {});
+          if (Date.now() - lastSwitchRef.current < RESUME_WINDOW_MS && stateRef.current.wants()) v.play().catch(() => {});
           else stateRef.current.pause();
         }, 300);
       });
@@ -325,22 +334,57 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     draw();
     const iv = window.setInterval(draw, 60);
     syncing.current = true;
+    lastSwitchRef.current = Date.now(); // starting the song can disturb this video for a moment
     try {
-      await v.play();
+      // Safari only opens the window during the tap itself, so don't wait when a picture is ready.
+      if (v.readyState >= 2) v.play().catch(() => {});
+      else await v.play();
       if (typeof v.requestPictureInPicture === "function") await v.requestPictureInPicture();
       else v.webkitSetPresentationMode?.("picture-in-picture");
+      // Safari refuses without an error: check that the window is really there.
+      for (let i = 0; i < 15 && !isFloating(v); i++) await new Promise((r) => setTimeout(r, 100));
+      return isFloating(v);
     } finally {
       window.clearInterval(iv);
       syncing.current = false;
     }
   }, [draw, prepareVideo]);
 
-  const hasTrack = Boolean(player.currentTrack);
   useEffect(() => {
-    if (mode !== "video" || !hasTrack) return;
-    prepareVideo();
+    if (mode !== "video") return;
+    const v = prepareVideo();
     draw();
-  }, [mode, hasTrack, prepareVideo, draw]);
+    // A few frames up front, so the very first tap can open the window.
+    const iv = window.setInterval(() => {
+      draw();
+      if (v.readyState >= 2) window.clearInterval(iv);
+    }, 100);
+    const stop = window.setTimeout(() => window.clearInterval(iv), 5000);
+    return () => {
+      window.clearInterval(iv);
+      window.clearTimeout(stop);
+    };
+  }, [mode, prepareVideo, draw]);
+
+  // iPhone: YouTube songs only survive leaving the app while the widget is open, so open it with
+  // the tap that starts a song. Once per visit; closing it is respected.
+  const { onSongStartRef } = player;
+  useEffect(() => {
+    if (mode !== "video" || !isIOS()) return;
+    onSongStartRef.current = (track) => {
+      if (autoOpenedRef.current || isLocal(track.id)) return;
+      openVideo()
+        .then((opened) => {
+          if (!opened) return;
+          autoOpenedRef.current = true;
+          stateRef.current.toast("Widget aktif, lagu bisa lanjut di luar");
+        })
+        .catch(() => {});
+    };
+    return () => {
+      onSongStartRef.current = null;
+    };
+  }, [mode, onSongStartRef, openVideo]);
 
   const open = useCallback(async () => {
     try {
@@ -357,8 +401,9 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         win.addEventListener("pagehide", () => setDocWin(null), { once: true });
         setDocWin(win);
       } else if (mode === "video") {
-        await openVideo();
-        player.showIslandToast("Kalau lagu terjeda, ketuk ▶ di widget");
+        autoOpenedRef.current = true;
+        const opened = await openVideo();
+        player.showIslandToast(opened ? "Kalau lagu terjeda, ketuk ▶ di widget" : "Widget belum terbuka, ketuk sekali lagi");
       }
     } catch {
       player.showIslandToast("Widget tidak bisa dibuka di browser ini");
@@ -384,16 +429,29 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     draw();
     const iv = setInterval(draw, 250);
     syncing.current = true;
-    // Always mirror the song, also when the phone paused it: the widget then shows its play
-    // button, and one tap there is what lets the phone continue the song in the background.
-    const p = player.isPlaying ? video.play() : (video.pause(), Promise.resolve());
+    // Mirror the song, so the widget's play button is there when the phone has paused it. But first
+    // give the song a moment to come back: the running widget is what keeps the app awake meanwhile.
+    let late = 0;
+    // (The phone pauses the song before it reports the app as hidden, so don't check for that.)
+    if (!player.isPlaying && player.wantsPlay()) {
+      late = window.setTimeout(() => {
+        syncing.current = true;
+        video.pause();
+        logBackground("widget menampilkan tombol putar");
+        window.setTimeout(() => (syncing.current = false), 50);
+      }, RESUME_WINDOW_MS);
+    }
+    const p = player.isPlaying || late ? video.play() : (video.pause(), Promise.resolve());
     Promise.resolve(p)
       .catch(() => {})
       .finally(() => {
         syncing.current = false;
       });
-    return () => clearInterval(iv);
-  }, [draw, videoActive, player.isPlaying, player.currentTrack]);
+    return () => {
+      clearInterval(iv);
+      window.clearTimeout(late);
+    };
+  }, [draw, videoActive, player.isPlaying, player.wantsPlay, player.currentTrack]);
 
   // Let the browser open the floating player automatically when the user switches away
   // (Chrome's automatic picture-in-picture for media sites), where supported.

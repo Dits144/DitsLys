@@ -109,7 +109,7 @@ export function InstallGuide() {
           </ol>
           <div className="guide__limits">
             <strong>Yang perlu diketahui di iPhone:</strong> iOS menghentikan lagu YouTube ketika layar dikunci atau aplikasi
-            ditinggal. Buka widget sebelum keluar, lalu ketuk ▶ di widget kalau lagunya terjeda. Supaya musik pasti tetap
+            ditinggal. Biarkan widget terbuka saat keluar, lalu ketuk ▶ di widget kalau lagunya terjeda. Supaya musik pasti tetap
             jalan, tambahkan file lagumu di Koleksi → Musik Saya. File tersimpan terpisah untuk
             Safari dan ikon layar utama, jadi tambahkan dari ikon DitsLys.
           </div>
