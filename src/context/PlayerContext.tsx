@@ -34,6 +34,8 @@ export type NowPlayingTab = "song" | "lyrics" | "queue" | "related";
 
 interface YTPlayerInstance {
   loadVideoById: (id: string, startSeconds?: number) => void;
+  setSize?: (width: number, height: number) => void;
+  setPlaybackQualityRange?: (min: string, max: string) => void;
   playVideo: () => void;
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
@@ -210,6 +212,14 @@ export function isIOS(): boolean {
   return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
+/** iPhone: hold the hidden player at a real size and at 720p, YouTube Music's own audio quality. */
+function applyIosQuality(p: YTPlayerInstance | null) {
+  if (!p || !isIOS()) return;
+  p.setSize?.(720, 720);
+  p.setPlaybackQuality?.("hd720");
+  p.setPlaybackQualityRange?.("hd720", "hd720");
+}
+
 function hashHue(str: string): number {
   let h = 0;
   for (let i = 0; i < str.length; i++) {
@@ -225,6 +235,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const ytReadyRef = useRef<boolean>(false);
   const audioRef = useRef<AudioEngine | null>(null);
+  /** An own file has played, so the system controls carry its settings. */
+  const usedAudioRef = useRef(false);
   /** Own files that failed in a row; stops auto-skip from running through a whole queue. */
   const audioFailsRef = useRef(0);
   const ytHostRef = useRef<HTMLDivElement | null>(null);
@@ -293,8 +305,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>("song");
 
-  const applyVolume = useCallback((p: YTPlayerInstance | null) => {
+  const applyVolume = useCallback((p: YTPlayerInstance | null, byListener = false) => {
     if (!p) return;
+    // iPhone: only touch YouTube's volume at startup and when the listener changes it. Sending it on
+    // every start also hits songs resuming in the background, where Safari can stop them for it.
+    if (isIOS() && !byListener && p !== audioRef.current) return;
     const { volume: v, muted: m } = volumeRef.current;
     if (m || v === 0) {
       p.setVolume?.(0);
@@ -380,12 +395,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       playerReadyRef.current = true;
       // iOS 16.4+: treat this as music, so it also plays with the silent switch on.
       if (session) session.type = "playback";
+      usedAudioRef.current = true;
     } else {
       audioRef.current?.release();
       audioFailsRef.current = 0;
       playerRef.current = ytPlayerRef.current;
       playerReadyRef.current = ytReadyRef.current;
-      if (session) session.type = "auto";
+      if (session && usedAudioRef.current) session.type = "auto";
     }
   }, []);
 
@@ -404,7 +420,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         height: ios ? "720" : "240",
         width: ios ? "720" : "240",
         playerVars: {
-          ...(ios ? {} : { autoplay: 1 }),
+          ...(ios ? { iv_load_policy: 3, vq: "hd720" } : { autoplay: 1 }),
           controls: 0,
           disablekb: 1,
           fs: 0,
@@ -423,11 +439,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             // Let the embedded player autoplay the next song and keep playing in picture-in-picture
             try {
               const frame = (e.target as unknown as { getIframe?: () => HTMLIFrameElement }).getIframe?.();
-              frame?.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
+              frame?.setAttribute("allow", "accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share");
             } catch {
               // older API without getIframe
             }
-            applyVolume(e.target);
+            applyVolume(e.target, true);
             if (pendingTrackRef.current) {
               const target = pendingTrackRef.current;
               pendingTrackRef.current = null;
@@ -444,6 +460,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             logBackground(`YouTube: ${({ 0: "selesai", 1: "main", 2: "dijeda", 3: "memuat" } as Record<number, string>)[e.data] || e.data}`);
             if (e.data === 1) {
               applyVolume(playerRef.current);
+              applyIosQuality(ytPlayerRef.current);
               setIsPlaying(true);
               setIsLoading(false);
               setPlaybackNotice(null);
@@ -757,6 +774,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         } else {
           playerRef.current.loadVideoById(track.id);
           playerRef.current.playVideo?.();
+          if (!isLocal(track.id)) applyIosQuality(playerRef.current);
         }
         playerRef.current.setPlaybackRate?.(speedRef.current);
       } else {
@@ -845,7 +863,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
      * some browsers pause the YouTube iframe on their own. If the listener did not pause
      * it, retry every 1.2 s, capped at 20 tries per hidden spell so a browser that blocks
      * background media is not hammered. Any deliberate pause clears wantPlayRef first. */
-    const keepPlaying = (force = false) => {
+    const keepPlaying = () => {
       if (!document.hidden) {
         bgTriesRef.current = 0;
         return;
@@ -854,8 +872,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!p || !playerReadyRef.current || !currentTrackRef.current || !wantPlayRef.current) return;
       if (isLocal(currentTrackRef.current.id)) return; // native audio keeps itself going
       const state = (p as unknown as { getPlayerState?: () => number }).getPlayerState?.();
-      // Right after leaving, the iframe may still report "playing" while the phone is pausing it.
-      if (state === 1 && !force) {
+      if (state === 1) {
         bgTriesRef.current = 0;
         return;
       }
@@ -868,8 +885,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // player not ready
       }
     };
-    const bgTimer = window.setInterval(() => keepPlaying(), 1200);
-    // The phone may freeze the page soon after it is hidden, so don't wait for the first tick.
+    const bgTimer = window.setInterval(keepPlaying, 1200);
     const onHidden = () => {
       if (!document.hidden) {
         endBackgroundLog("kembali ke aplikasi");
@@ -887,7 +903,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           window.matchMedia("(display-mode: standalone)").matches ? "ikon layar utama" : "tab browser"
         } | iOS ${ios} | ${isLocal(track.id) ? "Musik Saya" : "YouTube"} | versi ${process.env.NEXT_PUBLIC_APP_VERSION || "dev"}`
       );
-      for (const ms of [0, 150, 400, 800]) window.setTimeout(() => keepPlaying(true), ms);
+      keepPlaying(); // at once: the phone may freeze the page before the first tick
     };
     document.addEventListener("visibilitychange", onHidden);
     document.addEventListener("visibilitychange", onVisible);
@@ -974,7 +990,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     safe("play", userPlay);
     safe("pause", userPause);
     if (isIOS() && !isLocal(currentTrack.id)) {
-      for (const a of ["stop", "seekto", "seekbackward", "seekforward"] as MediaSessionAction[]) safe(a, null);
+      if (usedAudioRef.current) for (const a of ["stop", "seekto", "seekbackward", "seekforward"] as MediaSessionAction[]) safe(a, null);
       safe("nexttrack", () => nextTrack());
       safe("previoustrack", () => prevTrack());
       return;
@@ -1001,7 +1017,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     if (isIOS() && !isLocal(currentTrack?.id)) {
-      navigator.mediaSession.playbackState = "none"; // YouTube's own player reports it
+      if (usedAudioRef.current) navigator.mediaSession.playbackState = "none"; // YouTube's own player reports it
       return;
     }
     navigator.mediaSession.playbackState = currentTrack ? (isPlaying ? "playing" : "paused") : "none";
@@ -1029,7 +1045,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setVolumeState(v);
       setMuted(volumeRef.current.muted);
       storage.setVolume(v, volumeRef.current.muted);
-      applyVolume(playerRef.current);
+      applyVolume(playerRef.current, true);
     },
     [applyVolume]
   );
@@ -1042,7 +1058,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setMuted(m);
     setVolumeState(v);
     storage.setVolume(v, m);
-    applyVolume(playerRef.current);
+    applyVolume(playerRef.current, true);
   }, [applyVolume]);
 
   const addToQueue = useCallback(
