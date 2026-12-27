@@ -4,7 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { Heart, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { formatTime, getProgressSnapshot, isIOS, usePlayer, useProgressSelector } from "@/context/PlayerContext";
-import { logBackground } from "@/lib/backgroundLog";
+import { endBackgroundLog, logBackground, startBackgroundLog } from "@/lib/backgroundLog";
 import { isLocal } from "@/lib/localMusic";
 import type { LyricLine, Track } from "@/types/music";
 
@@ -57,6 +57,8 @@ type SafariVideo = HTMLVideoElement & {
 function isFloating(v: SafariVideo | null): boolean {
   return Boolean(v && (document.pictureInPictureElement === v || v.webkitPresentationMode === "picture-in-picture"));
 }
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Same-origin URL for artwork so the canvas isn't tainted. */
 function proxied(src: string): string {
@@ -257,8 +259,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   stateRef.current = latest;
   const syncing = useRef(false);
   const lastSwitchRef = useRef(0);
-  /** The widget opened by itself, or the listener closed it: leave the choice to them from here on. */
-  const autoOpenedRef = useRef(false);
+  const hintedRef = useRef(false);
 
   useEffect(() => {
     const onSwitch = () => {
@@ -335,19 +336,37 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     const iv = window.setInterval(draw, 60);
     syncing.current = true;
     lastSwitchRef.current = Date.now(); // starting the song can disturb this video for a moment
+    let reason = "";
     try {
       // Safari only opens the window during the tap itself, so don't wait when a picture is ready.
-      if (v.readyState >= 2) v.play().catch(() => {});
-      else await v.play();
-      if (typeof v.requestPictureInPicture === "function") await v.requestPictureInPicture();
-      else v.webkitSetPresentationMode?.("picture-in-picture");
+      const started = v.play();
+      if (v.readyState < 2) await Promise.race([started, wait(1500)]);
+      else started.catch(() => {});
+      // Safari's own call first: requestPictureInPicture() can hang there, and then every later
+      // tap is refused because "a request is being processed".
+      if (typeof v.webkitSetPresentationMode === "function") v.webkitSetPresentationMode("picture-in-picture");
+      else await v.requestPictureInPicture();
       // Safari refuses without an error: check that the window is really there.
-      for (let i = 0; i < 15 && !isFloating(v); i++) await new Promise((r) => setTimeout(r, 100));
-      return isFloating(v);
+      for (let i = 0; i < 20 && !isFloating(v); i++) await wait(100);
+      if (!isFloating(v)) reason = "tidak ada jawaban";
+    } catch (err) {
+      reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     } finally {
       window.clearInterval(iv);
       syncing.current = false;
     }
+    if (!reason) return true;
+    startBackgroundLog(`widget gagal dibuka | ${reason} | siap ${v.readyState} | ${navigator.userAgent}`);
+    endBackgroundLog("selesai");
+    // Start the next tap with a fresh video, in case this one is stuck.
+    v.srcObject = null;
+    v.remove();
+    canvasRef.current?.remove();
+    videoRef.current = null;
+    canvasRef.current = null;
+    prepareVideo();
+    draw();
+    return false;
   }, [draw, prepareVideo]);
 
   useEffect(() => {
@@ -366,25 +385,13 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     };
   }, [mode, prepareVideo, draw]);
 
-  // iPhone: YouTube songs only survive leaving the app while the widget is open, so open it with
-  // the tap that starts a song. Once per visit; closing it is respected.
-  const { onSongStartRef } = player;
+  // iPhone: YouTube songs only survive leaving the app while the widget is open. Say so once per visit.
+  const songId = player.currentTrack?.id;
   useEffect(() => {
-    if (mode !== "video" || !isIOS()) return;
-    onSongStartRef.current = (track) => {
-      if (autoOpenedRef.current || isLocal(track.id)) return;
-      openVideo()
-        .then((opened) => {
-          if (!opened) return;
-          autoOpenedRef.current = true;
-          stateRef.current.toast("Widget aktif, lagu bisa lanjut di luar");
-        })
-        .catch(() => {});
-    };
-    return () => {
-      onSongStartRef.current = null;
-    };
-  }, [mode, onSongStartRef, openVideo]);
+    if (mode !== "video" || !songId || hintedRef.current || !isIOS() || isLocal(songId)) return;
+    hintedRef.current = true;
+    stateRef.current.toast("Buka widget sebelum keluar");
+  }, [mode, songId]);
 
   const open = useCallback(async () => {
     try {
@@ -401,9 +408,9 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         win.addEventListener("pagehide", () => setDocWin(null), { once: true });
         setDocWin(win);
       } else if (mode === "video") {
-        autoOpenedRef.current = true;
+        hintedRef.current = true;
         const opened = await openVideo();
-        player.showIslandToast(opened ? "Kalau lagu terjeda, ketuk ▶ di widget" : "Widget belum terbuka, ketuk sekali lagi");
+        player.showIslandToast(opened ? "Kalau lagu terjeda, ketuk ▶ di widget" : "Widget belum terbuka, coba lagi");
       }
     } catch {
       player.showIslandToast("Widget tidak bisa dibuka di browser ini");

@@ -80,8 +80,6 @@ interface PlayerContextValue {
   isPlaying: boolean;
   /** True while the listener wants music, even if the phone paused it on its own. */
   wantsPlay: () => boolean;
-  /** Called at the very start of each song, still inside the tap when there was one. */
-  onSongStartRef: React.RefObject<((track: Track) => void) | null>;
   isLoading: boolean;
   playbackNotice: string | null;
   volume: number;
@@ -242,7 +240,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** What the listener asked for (true = play). Lets us tell a user pause from a system pause. */
   const wantPlayRef = useRef(false);
 
-  const onSongStartRef = useRef<((track: Track) => void) | null>(null);
   const wantsPlay = useCallback(() => wantPlayRef.current, []);
   /** Background resume attempts since the app was hidden or the listener last pressed play. */
   const bgTriesRef = useRef(0);
@@ -739,7 +736,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const startPlayback = useCallback(
     (track: Track) => {
-      onSongStartRef.current?.(track);
       currentTrackRef.current = track;
       wantPlayRef.current = true;
       triedIdsRef.current = [track.id];
@@ -1319,7 +1315,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       currentTrack,
       isPlaying,
       wantsPlay,
-      onSongStartRef,
       isLoading,
       playbackNotice,
       queue,
