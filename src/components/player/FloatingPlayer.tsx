@@ -63,12 +63,13 @@ const OPEN_LIMIT_MS = 5000;
 
 const NO_ANSWER = "Safari tidak menjawab";
 const NOT_READY = "video belum siap";
+const IN_TAP = " (diminta di dalam ketukan)";
 
 /** Short code for the toast, which has room for one line; the full reason goes to the background log. */
 function failCode(reason: string): string {
   if (reason === NO_ANSWER) return "W1";
   if (reason === NOT_READY) return "W2";
-  if (/activation|gesture/i.test(reason)) return "W3";
+  if (/activation|gesture/i.test(reason)) return reason.endsWith(IN_TAP) ? "W6" : "W3";
   if (/processing/i.test(reason)) return "W4";
   return "W5";
 }
@@ -278,6 +279,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   const hintedRef = useRef(false);
   /** A picture-in-picture request Safari has not answered yet. */
   const pipPending = useRef(false);
+  const primeTimer = useRef(0);
 
   useEffect(() => {
     const onSwitch = () => {
@@ -358,9 +360,30 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     if (ctx) drawFrame(ctx, imgRef.current, s.track, s.playing, s.lyrics, s.offset);
   }, []);
 
+  /** Get the silent video its first picture ahead of time, so the widget button never has to wait. */
+  const primeVideo = useCallback(() => {
+    const v = prepareVideo();
+    if (v.readyState >= 2) return v;
+    if (!v.srcObject) {
+      const canvas = canvasRef.current as HTMLCanvasElement & { captureStream: (fps?: number) => MediaStream };
+      v.srcObject = canvas.captureStream(15);
+    }
+    // The canvas only sends a picture when it is drawn on.
+    draw();
+    window.clearInterval(primeTimer.current);
+    const until = Date.now() + OPEN_LIMIT_MS;
+    primeTimer.current = window.setInterval(() => {
+      draw();
+      if (v.readyState >= 2 || Date.now() > until) window.clearInterval(primeTimer.current);
+    }, 60);
+    v.play().catch(() => {}); // Low Power Mode refuses this without a tap; the next tap tries again
+    return v;
+  }, [draw, prepareVideo]);
+
   /** Opens the window; returns why not, or "" when it is open. */
   const openVideo = useCallback(async (): Promise<string> => {
-    const v = prepareVideo() as SafariVideo;
+    const v = primeVideo() as SafariVideo;
+    const ready = v.readyState >= 2;
     // The video has no picture until the canvas changes, and Safari's play() waits for one:
     // keep drawing until the window is open.
     draw();
@@ -370,13 +393,9 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     lastSwitchRef.current = Date.now(); // starting the song can disturb this video for a moment
     let reason = "";
     try {
-      if (!v.srcObject) {
-        const canvas = canvasRef.current as HTMLCanvasElement & { captureStream: (fps?: number) => MediaStream };
-        v.srcObject = canvas.captureStream(15);
-      }
-      // Safari only opens the window while the call still belongs to the tap. Ask straight after play(),
-      // or at once when a picture is ready: a timeout or Promise.race in between loses the tap.
-      if (v.readyState >= 2) v.play().catch(() => {});
+      // Safari up to 17 only opens the window from inside the tap itself, so nothing may be awaited
+      // before asking. Waiting is the last resort for a video that has no picture yet.
+      if (ready) v.play().catch(() => {});
       else await v.play();
       if (pipPending.current && v.webkitSetPresentationMode) {
         // Safari never answered the last request and refuses a second one; its own call still works.
@@ -385,7 +404,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         pipPending.current = true;
         v.requestPictureInPicture()
           .catch((err: unknown) => {
-            reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+            reason = `${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}${ready ? IN_TAP : ""}`;
           })
           .finally(() => {
             pipPending.current = false;
@@ -401,11 +420,18 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
       syncing.current = false;
     }
     return reason;
-  }, [draw, prepareVideo]);
+  }, [draw, primeVideo]);
 
+  // Any tap gets the video ready (picking a song, for example), well before the widget button is used.
   useEffect(() => {
-    if (mode === "video") prepareVideo();
-  }, [mode, prepareVideo]);
+    if (mode !== "video") return;
+    primeVideo();
+    document.addEventListener("click", primeVideo, true);
+    return () => {
+      document.removeEventListener("click", primeVideo, true);
+      window.clearInterval(primeTimer.current);
+    };
+  }, [mode, primeVideo]);
 
   // iPhone: YouTube songs only survive leaving the app while the widget is open. Say so once per visit.
   const songId = player.currentTrack?.id;
