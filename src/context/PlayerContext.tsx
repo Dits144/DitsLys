@@ -11,6 +11,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { AudioEngine } from "@/lib/audioEngine";
+import { isKeptAlive, startKeepAlive, stopKeepAlive } from "@/lib/keepAlive";
 import { endBackgroundLog, logBackground, startBackgroundLog } from "@/lib/backgroundLog";
 import {
   isLocal,
@@ -235,6 +236,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const ytReadyRef = useRef<boolean>(false);
   const audioRef = useRef<AudioEngine | null>(null);
+  const keepPlayingRef = useRef<() => void>(() => {});
   /** An own file has played, so the system controls carry its settings. */
   const usedAudioRef = useRef(false);
   /** Own files that failed in a row; stops auto-skip from running through a whole queue. */
@@ -390,6 +392,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         );
       }
       pendingTrackRef.current = null;
+      stopKeepAlive();
       if (ytReadyRef.current) ytPlayerRef.current?.pauseVideo();
       playerRef.current = audioRef.current;
       playerReadyRef.current = true;
@@ -398,6 +401,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       usedAudioRef.current = true;
     } else {
       audioRef.current?.release();
+      if (isIOS()) startKeepAlive();
       audioFailsRef.current = 0;
       playerRef.current = ytPlayerRef.current;
       playerReadyRef.current = ytReadyRef.current;
@@ -464,15 +468,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               setIsPlaying(true);
               setIsLoading(false);
               setPlaybackNotice(null);
+              if (ios) startKeepAlive(); // YouTube starting pauses other audio, so start it again
             } else if (e.data === 2) {
               setIsPlaying(false);
               setIsLoading(false);
+              // The phone paused it on leaving: ask again straight away, not at the next timer tick.
+              if (document.hidden) window.setTimeout(() => keepPlayingRef.current(), 100);
             } else if (e.data === 3) {
               setIsLoading(true);
             } else if (e.data === 0) {
               setIsPlaying(false);
               wantPlayRef.current = false; // re-armed by startPlayback if something plays next
               nextTrackRef.current();
+              if (ios) window.setTimeout(() => !wantPlayRef.current && stopKeepAlive(), 5000);
             }
           },
           onError: async () => {
@@ -662,6 +670,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (sleepMinutesLeft === null) return;
     if (sleepMinutesLeft <= 0) {
       wantPlayRef.current = false;
+      stopKeepAlive();
       playerRef.current?.pauseVideo();
       setIsPlaying(false);
       setSleepMinutesLeft(null);
@@ -802,6 +811,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!currentTrackRef.current || !playerReadyRef.current) return;
     wantPlayRef.current = true;
     bgTriesRef.current = 0;
+    if (isIOS() && !isLocal(currentTrackRef.current.id)) startKeepAlive();
     playerRef.current?.playVideo();
     // In the background the phone may refuse; let the player report the real state there.
     if (!document.hidden) setIsPlaying(true);
@@ -809,6 +819,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const userPause = useCallback(() => {
     wantPlayRef.current = false;
+    stopKeepAlive();
     if (playerReadyRef.current) playerRef.current?.pauseVideo();
     setIsPlaying(false);
   }, []);
@@ -818,10 +829,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!p || !playerReadyRef.current || !currentTrack) return;
     if (isPlaying) {
       wantPlayRef.current = false;
+      stopKeepAlive();
       p.pauseVideo();
       setIsPlaying(false);
     } else {
       wantPlayRef.current = true;
+      if (isIOS() && !isLocal(currentTrack.id)) startKeepAlive();
       applyVolume(p);
       p.playVideo();
       setIsPlaying(true);
@@ -885,6 +898,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // player not ready
       }
     };
+    keepPlayingRef.current = keepPlaying;
     const bgTimer = window.setInterval(keepPlaying, 1200);
     const onHidden = () => {
       if (!document.hidden) {
@@ -901,7 +915,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       startBackgroundLog(
         `keluar | widget ${floating ? "terbuka" : "TIDAK terbuka"} | ${
           window.matchMedia("(display-mode: standalone)").matches ? "ikon layar utama" : "tab browser"
-        } | iOS ${ios} | ${isLocal(track.id) ? "Musik Saya" : "YouTube"} | versi ${process.env.NEXT_PUBLIC_APP_VERSION || "dev"}`
+        } | iOS ${ios} | ${isLocal(track.id) ? "Musik Saya" : "YouTube"} | penjaga ${isKeptAlive() ? "jalan" : "mati"} | versi ${process.env.NEXT_PUBLIC_APP_VERSION || "dev"}`
       );
       keepPlaying(); // at once: the phone may freeze the page before the first tick
     };

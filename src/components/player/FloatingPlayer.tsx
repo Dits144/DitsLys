@@ -25,6 +25,9 @@ import type { LyricLine, Track } from "@/types/music";
 /** Leaving the app can pause the silent widget video by itself; within this time that is not the listener. */
 const LEAVE_WINDOW_MS = 1500;
 
+/** How long a song the phone paused gets to come back. The running widget keeps the page awake meanwhile. */
+const RESUME_WINDOW_MS = 12000;
+
 type PipMode = "document" | "video" | "none";
 
 interface PipValue {
@@ -282,6 +285,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   /** A picture-in-picture request Safari has not answered yet. */
   const pipPending = useRef(false);
   const primeTimer = useRef(0);
+  const resumeUntil = useRef(0);
 
   useEffect(() => {
     const onSwitch = () => {
@@ -330,7 +334,11 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
           if (!v || !v.paused || !isFloating(v)) return;
           const s = stateRef.current;
           if (!s.playing) {
-            // iPhone paused the song and refused the first retry: pause YouTube properly and wait for
+            if (Date.now() < resumeUntil.current) {
+              v.play().catch(() => {}); // the song is still being restarted
+              return;
+            }
+            // iPhone paused the song and it did not come back: pause YouTube properly and wait for
             // the widget's play button. Forcing it further leaves YouTube flickering when that tap comes.
             if (isIOS() && s.track && !isLocal(s.track.id) && !s.loading && s.wants()) {
               logBackground("menunggu tombol putar di widget");
@@ -495,15 +503,27 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     draw();
     const iv = setInterval(draw, 250);
     syncing.current = true;
-    // Always mirror the song, also when the phone paused it: the widget then shows its play button.
-    const p = player.isPlaying ? video.play() : (video.pause(), Promise.resolve());
+    // Mirror the song. One the phone paused first gets time to come back, then the play button shows.
+    let late = 0;
+    const id = player.currentTrack?.id;
+    if (!player.isPlaying && isIOS() && id && !isLocal(id) && player.wantsPlay()) {
+      resumeUntil.current = Date.now() + RESUME_WINDOW_MS;
+      late = window.setTimeout(() => {
+        resumeUntil.current = 0;
+        video.pause();
+      }, RESUME_WINDOW_MS);
+    } else resumeUntil.current = 0;
+    const p = player.isPlaying || late ? video.play() : (video.pause(), Promise.resolve());
     Promise.resolve(p)
       .catch(() => {})
       .finally(() => {
         syncing.current = false;
       });
-    return () => clearInterval(iv);
-  }, [draw, videoActive, manual, player.isPlaying, player.currentTrack]);
+    return () => {
+      clearInterval(iv);
+      window.clearTimeout(late);
+    };
+  }, [draw, videoActive, manual, player.isPlaying, player.wantsPlay, player.currentTrack]);
 
   // Last resort on iPhone: a tap on Apple's own picture-in-picture button is always accepted as a tap.
   useEffect(() => {
