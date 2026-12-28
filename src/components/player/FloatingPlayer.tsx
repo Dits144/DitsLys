@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Heart, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { Heart, Pause, PictureInPicture2, Play, SkipBack, SkipForward } from "lucide-react";
 import { formatTime, getProgressSnapshot, isIOS, usePlayer, useProgressSelector } from "@/context/PlayerContext";
 import { endBackgroundLog, logBackground, startBackgroundLog } from "@/lib/backgroundLog";
 import { isLocal } from "@/lib/localMusic";
@@ -258,6 +258,8 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<PipMode>("none");
   const [docWin, setDocWin] = useState<DocPipWindow | null>(null);
   const [videoActive, setVideoActive] = useState(false);
+  /** iPhone refused to open the widget (failure code): the video is on screen with Apple's own buttons. */
+  const [manual, setManual] = useState("");
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -392,6 +394,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     syncing.current = true;
     lastSwitchRef.current = Date.now(); // starting the song can disturb this video for a moment
     let reason = "";
+    let refused = "";
     try {
       // Safari up to 17 only opens the window from inside the tap itself, so nothing may be awaited
       // before asking. Waiting is the last resort for a video that has no picture yet.
@@ -404,15 +407,17 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         pipPending.current = true;
         v.requestPictureInPicture()
           .catch((err: unknown) => {
-            reason = `${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}${ready ? IN_TAP : ""}`;
+            refused = `${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}${ready ? IN_TAP : ""}`;
+            // Still inside the tap here: Safari's own call has different rules, so try that too.
+            v.webkitSetPresentationMode?.("picture-in-picture");
           })
           .finally(() => {
             pipPending.current = false;
           });
       } else v.webkitSetPresentationMode?.("picture-in-picture");
       // Safari can refuse without an error: check that the window is really there.
-      for (let i = 0; i < 25 && !reason && !isFloating(v); i++) await wait(100);
-      if (!isFloating(v)) reason = reason || NO_ANSWER;
+      for (let i = 0; i < (refused ? 10 : 25) && !isFloating(v); i++) await wait(100);
+      if (!isFloating(v)) reason = refused || NO_ANSWER;
     } catch (err) {
       reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     } finally {
@@ -462,7 +467,8 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
           startBackgroundLog(`widget gagal dibuka | ${reason} | siap ${videoRef.current?.readyState} | ${navigator.userAgent}`);
           endBackgroundLog("selesai");
         }
-        if (reason) player.showIslandToast(`Widget gagal (${failCode(reason)}), coba lagi`, 8000);
+        if (reason && isIOS()) setManual(failCode(reason));
+        else if (reason) player.showIslandToast(`Widget gagal (${failCode(reason)}), coba lagi`, 8000);
         else player.showIslandToast("Kalau lagu terjeda, ketuk ▶ di widget");
       }
     } catch {
@@ -483,7 +489,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
 
   // Redraw the video frame while floating; keep its paused state in step with the player.
   useEffect(() => {
-    if (!videoActive) return;
+    if (!videoActive && !manual) return;
     const video = videoRef.current;
     if (!video) return;
     draw();
@@ -497,7 +503,28 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         syncing.current = false;
       });
     return () => clearInterval(iv);
-  }, [draw, videoActive, player.isPlaying, player.currentTrack]);
+  }, [draw, videoActive, manual, player.isPlaying, player.currentTrack]);
+
+  // Last resort on iPhone: a tap on Apple's own picture-in-picture button is always accepted as a tap.
+  useEffect(() => {
+    if (videoActive) setManual("");
+  }, [videoActive]);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!manual || !video) return;
+    video.controls = true;
+    video.classList.add("pip-video--manual");
+    video.removeAttribute("aria-hidden");
+    video.setAttribute("aria-label", "Video widget");
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setManual("");
+    document.addEventListener("keydown", onKey);
+    return () => {
+      video.controls = false;
+      video.classList.remove("pip-video--manual");
+      video.setAttribute("aria-hidden", "true");
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [manual]);
 
   // Let the browser open the floating player automatically when the user switches away
   // (Chrome's automatic picture-in-picture for media sites), where supported.
@@ -528,6 +555,21 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     <PipContext.Provider value={value}>
       {children}
       {docWin && createPortal(<PipPlayer />, docWin.document.body)}
+      {manual &&
+        createPortal(
+          <div className="pip-manual" role="dialog" aria-label="Buka widget">
+            <p>
+              Ketuk videonya, lalu ketuk ikon dua kotak <PictureInPicture2 size={18} aria-label="gambar dalam gambar" /> di pojoknya.
+            </p>
+            <div className="pip-manual__foot">
+              <span>Kode {manual}</span>
+              <button className="btn btn--primary btn--sm" autoFocus onClick={() => setManual("")}>
+                Tutup
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
     </PipContext.Provider>
   );
 }
