@@ -139,7 +139,7 @@ interface PlayerContextValue {
   toggleHqMode: () => void;
   adjustLyricOffset: (delta: number) => void;
   resetLyricOffset: () => void;
-  showIslandToast: (msg: string) => void;
+  showIslandToast: (msg: string, ms?: number) => void;
   setSleepTimer: (minutes: number | null) => void;
   isFavorite: (id: string) => boolean;
   toggleFavorite: (track: Track) => void;
@@ -571,10 +571,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [applyVolume]);
 
-  const showIslandToast = useCallback((msg: string) => {
+  const showIslandToast = useCallback((msg: string, ms = 2400) => {
     setIslandToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setIslandToast(null), 2400);
+    toastTimerRef.current = setTimeout(() => setIslandToast(null), ms);
   }, []);
 
   const fetchLyricsForTrack = useCallback((track: Track, durSec?: number) => {

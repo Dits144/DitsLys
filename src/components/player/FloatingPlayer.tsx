@@ -58,6 +58,21 @@ function isFloating(v: SafariVideo | null): boolean {
   return Boolean(v && (document.pictureInPictureElement === v || v.webkitPresentationMode === "picture-in-picture"));
 }
 
+/** Longest wait for the widget to open before telling the listener. */
+const OPEN_LIMIT_MS = 5000;
+
+const NO_ANSWER = "Safari tidak menjawab";
+const NOT_READY = "video belum siap";
+
+/** Short code for the toast, which has room for one line; the full reason goes to the background log. */
+function failCode(reason: string): string {
+  if (reason === NO_ANSWER) return "W1";
+  if (reason === NOT_READY) return "W2";
+  if (/activation|gesture/i.test(reason)) return "W3";
+  if (/processing/i.test(reason)) return "W4";
+  return "W5";
+}
+
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Same-origin URL for artwork so the canvas isn't tainted. */
@@ -261,6 +276,8 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   const syncing = useRef(false);
   const lastSwitchRef = useRef(0);
   const hintedRef = useRef(false);
+  /** A picture-in-picture request Safari has not answered yet. */
+  const pipPending = useRef(false);
 
   useEffect(() => {
     const onSwitch = () => {
@@ -341,12 +358,14 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     if (ctx) drawFrame(ctx, imgRef.current, s.track, s.playing, s.lyrics, s.offset);
   }, []);
 
-  const openVideo = useCallback(async () => {
+  /** Opens the window; returns why not, or "" when it is open. */
+  const openVideo = useCallback(async (): Promise<string> => {
     const v = prepareVideo() as SafariVideo;
     // The video has no picture until the canvas changes, and Safari's play() waits for one:
     // keep drawing until the window is open.
     draw();
     const iv = window.setInterval(draw, 60);
+    window.setTimeout(() => window.clearInterval(iv), OPEN_LIMIT_MS);
     syncing.current = true;
     lastSwitchRef.current = Date.now(); // starting the song can disturb this video for a moment
     let reason = "";
@@ -355,33 +374,33 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         const canvas = canvasRef.current as HTMLCanvasElement & { captureStream: (fps?: number) => MediaStream };
         v.srcObject = canvas.captureStream(15);
       }
-      await Promise.race([v.play(), wait(3000)]);
-      if (typeof v.requestPictureInPicture === "function") {
-        // Don't wait for the answer: Safari can leave the request open forever.
-        v.requestPictureInPicture().catch((err: unknown) => {
-          reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-        });
+      // Safari only opens the window while the call still belongs to the tap. Ask straight after play(),
+      // or at once when a picture is ready: a timeout or Promise.race in between loses the tap.
+      if (v.readyState >= 2) v.play().catch(() => {});
+      else await v.play();
+      if (pipPending.current && v.webkitSetPresentationMode) {
+        // Safari never answered the last request and refuses a second one; its own call still works.
+        v.webkitSetPresentationMode("picture-in-picture");
+      } else if (typeof v.requestPictureInPicture === "function") {
+        pipPending.current = true;
+        v.requestPictureInPicture()
+          .catch((err: unknown) => {
+            reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+          })
+          .finally(() => {
+            pipPending.current = false;
+          });
       } else v.webkitSetPresentationMode?.("picture-in-picture");
-      // Safari refuses without an error: check that the window is really there.
+      // Safari can refuse without an error: check that the window is really there.
       for (let i = 0; i < 25 && !reason && !isFloating(v); i++) await wait(100);
-      if (!isFloating(v)) reason = reason || "tidak ada jawaban";
+      if (!isFloating(v)) reason = reason || NO_ANSWER;
     } catch (err) {
       reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     } finally {
       window.clearInterval(iv);
       syncing.current = false;
     }
-    if (!reason) return true;
-    startBackgroundLog(`widget gagal dibuka | ${reason} | siap ${v.readyState} | ${navigator.userAgent}`);
-    endBackgroundLog("selesai");
-    // Start the next tap with a fresh video, in case this one is stuck.
-    v.srcObject = null;
-    v.remove();
-    canvasRef.current?.remove();
-    videoRef.current = null;
-    canvasRef.current = null;
-    prepareVideo();
-    return false;
+    return reason;
   }, [draw, prepareVideo]);
 
   useEffect(() => {
@@ -412,8 +431,13 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         setDocWin(win);
       } else if (mode === "video") {
         hintedRef.current = true;
-        const opened = await openVideo();
-        player.showIslandToast(opened ? "Kalau lagu terjeda, ketuk ▶ di widget" : "Widget belum terbuka, coba lagi");
+        const reason = await Promise.race([openVideo(), wait(OPEN_LIMIT_MS).then(() => NOT_READY)]);
+        if (reason) {
+          startBackgroundLog(`widget gagal dibuka | ${reason} | siap ${videoRef.current?.readyState} | ${navigator.userAgent}`);
+          endBackgroundLog("selesai");
+        }
+        if (reason) player.showIslandToast(`Widget gagal (${failCode(reason)}), coba lagi`, 8000);
+        else player.showIslandToast("Kalau lagu terjeda, ketuk ▶ di widget");
       }
     } catch {
       player.showIslandToast("Widget tidak bisa dibuka di browser ini");
