@@ -45,6 +45,8 @@ type DocumentPiP = { requestWindow: (o: { width: number; height: number }) => Pr
 function detectMode(): PipMode {
   if (typeof window === "undefined") return "none";
   if ("documentPictureInPicture" in window) return "document";
+  // Opened from the Home Screen icon, iOS reports picture-in-picture as available but never opens it.
+  if (isIOS() && window.matchMedia("(display-mode: standalone)").matches) return "none";
   const v = document.createElement("video") as HTMLVideoElement & { webkitSupportsPresentationMode?: (m: string) => boolean };
   if (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === "function") return "video";
   if (typeof v.webkitSupportsPresentationMode === "function" && v.webkitSupportsPresentationMode("picture-in-picture")) return "video";

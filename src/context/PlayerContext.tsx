@@ -898,15 +898,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (state === 0 || bgTriesRef.current >= 20) return;
       bufferingChecks = 0;
       bgTriesRef.current++;
-      checkAfter = Date.now() + 1800;
-      logBackground(`lagu berhenti di ${time.toFixed(1)} (status ${state}), jeda lalu putar`);
-      stopKeepAlive();
+      checkAfter = Date.now() + 1500;
+      logBackground(`lagu berhenti di ${time.toFixed(1)} (status ${state}, penjaga ${isKeptAlive() ? "jalan" : "mati"}), jeda lalu putar`);
+      // The silent audio must not stop, not even for a moment: with no sound left iOS freezes the
+      // page, and the play below would never run.
+      startKeepAlive();
       p.pauseVideo();
       window.setTimeout(() => {
         if (!wantPlayRef.current || playerRef.current !== p) return;
-        startKeepAlive();
         p.playVideo();
-      }, 250);
+      }, 150);
     };
     const keepPlaying = () => {
       if (!document.hidden) {
@@ -956,8 +957,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (isIOS() && !isLocal(track.id)) {
         // Compare from here on; iOS pauses the song a moment after this event.
         lastTime = playerRef.current?.playerInfo?.currentTime ?? 0;
-        checkAfter = Date.now() + 700;
-        window.setTimeout(keepPlaying, 750);
+        checkAfter = Date.now() + 450;
+        startKeepAlive();
+        for (const ms of [500, 1000]) window.setTimeout(keepPlaying, ms);
       } else keepPlaying(); // at once: the phone may freeze the page before the first tick
     };
     document.addEventListener("visibilitychange", onHidden);
