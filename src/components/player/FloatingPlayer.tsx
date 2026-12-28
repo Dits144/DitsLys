@@ -4,7 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { Heart, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { formatTime, getProgressSnapshot, isIOS, usePlayer, useProgressSelector } from "@/context/PlayerContext";
-import { endBackgroundLog, startBackgroundLog } from "@/lib/backgroundLog";
+import { endBackgroundLog, logBackground, startBackgroundLog } from "@/lib/backgroundLog";
 import { isLocal } from "@/lib/localMusic";
 import type { LyricLine, Track } from "@/types/music";
 
@@ -248,6 +248,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   const latest = {
     track: player.currentTrack,
     playing: player.isPlaying,
+    loading: player.isLoading,
     play: player.userPlay,
     pause: player.userPause,
     wants: player.wantsPlay,
@@ -305,14 +306,27 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         if (syncing.current) return;
         window.setTimeout(() => {
           const v = videoRef.current;
-          if (!v || !v.paused || !stateRef.current.playing || !isFloating(v)) return;
+          if (!v || !v.paused || !isFloating(v)) return;
+          const s = stateRef.current;
+          if (!s.playing) {
+            // iPhone paused the song and refused the first retry: pause YouTube properly and wait for
+            // the widget's play button. Forcing it further leaves YouTube flickering when that tap comes.
+            if (isIOS() && s.track && !isLocal(s.track.id) && !s.loading && s.wants()) {
+              logBackground("menunggu tombol putar di widget");
+              s.pause();
+            }
+            return;
+          }
           // Leaving the app can pause this silent video by itself: restart it, don't stop the music.
           if (Date.now() - lastSwitchRef.current < LEAVE_WINDOW_MS && stateRef.current.wants()) v.play().catch(() => {});
           else stateRef.current.pause();
         }, 300);
       });
       video.addEventListener("play", () => {
-        if (!syncing.current && isFloating(video)) stateRef.current.play();
+        // Never skip this: a tap on the widget's play button may land while the video is being synced.
+        if (!isFloating(video) || video?.paused) return;
+        if (!stateRef.current.playing) logBackground("tombol putar di widget");
+        stateRef.current.play();
       });
       video.addEventListener("enterpictureinpicture", () => setVideoActive(true));
       video.addEventListener("leavepictureinpicture", () => setVideoActive(false));
