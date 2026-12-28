@@ -86,6 +86,21 @@ function Routes({ onShortcuts }: { onShortcuts: () => void }) {
   }
 }
 
+/** iPhone: shown on coming back when the song stayed silent, so the reason can be passed on. */
+function BackgroundReport() {
+  const { bgReport, closeBgReport } = usePlayer();
+  if (!bgReport) return null;
+  return (
+    <div className="bg-report" role="dialog" aria-label="Hasil tes latar belakang">
+      <strong>Lagu berhenti saat kamu keluar</strong>
+      <pre tabIndex={0}>{bgReport}</pre>
+      <button className="btn btn--primary btn--sm" autoFocus onClick={closeBgReport}>
+        Tutup
+      </button>
+    </div>
+  );
+}
+
 function Toasts() {
   const { islandToast, nowPlayingOpen } = usePlayer();
   const { isMobile, prefs } = useAppUI();
@@ -317,6 +332,7 @@ function Shell() {
       <KaraokeMode />
       <ContextMenu />
       <Toasts />
+      <BackgroundReport />
       <UpdatePrompt />
       <InstallGuide />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}

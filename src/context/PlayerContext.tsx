@@ -12,7 +12,7 @@ import React, {
 } from "react";
 import { AudioEngine } from "@/lib/audioEngine";
 import { isKeptAlive, startKeepAlive, stopKeepAlive } from "@/lib/keepAlive";
-import { endBackgroundLog, logBackground, startBackgroundLog } from "@/lib/backgroundLog";
+import { endBackgroundLog, logBackground, readBackgroundLog, startBackgroundLog } from "@/lib/backgroundLog";
 import {
   isLocal,
   loadLocalMusic,
@@ -32,6 +32,16 @@ import type {
 
 type RepeatMode = "off" | "all" | "one";
 export type NowPlayingTab = "song" | "lyrics" | "queue" | "related";
+
+const BG_WAY_KEY = "ditslys_bgway_v1";
+
+function readStored(key: string): string {
+  try {
+    return localStorage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
 
 interface YTPlayerInstance {
   loadVideoById: (id: string, startSeconds?: number) => void;
@@ -123,6 +133,9 @@ interface PlayerContextValue {
   userPlay: () => void;
   /** While iOS has silently stopped the song, a pause tap restarts it instead, unless `final`. */
   userPause: (final?: boolean) => void;
+  /** iPhone: what was tried when the song stayed silent after leaving the app; "" when all went well. */
+  bgReport: string;
+  closeBgReport: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
   seekTo: (sec: number) => void;
@@ -240,6 +253,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytReadyRef = useRef<boolean>(false);
   const audioRef = useRef<AudioEngine | null>(null);
   const keepPlayingRef = useRef<() => void>(() => {});
+  const [bgReport, setBgReport] = useState("");
+  const closeBgReport = useCallback(() => setBgReport(""), []);
   /** iPhone: no restart attempts before this time, so they never cut into one already under way. */
   const checkAfterRef = useRef(0);
   /** iPhone: position at which the song was found silently stopped in the background. */
@@ -898,15 +913,56 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
      * background media is not hammered. Any deliberate pause clears wantPlayRef first. */
     let lastTime = 0;
     let bufferingChecks = 0;
-    /* iPhone: iOS stops the song on leaving while YouTube can go on reporting "playing", and then
-     * playVideo() alone does nothing. So look at whether the song really moves, and if it does not,
-     * do what works by hand: pause, then play. */
+    let leftAt = 0;
+    let leftTime = 0;
+    let lastTick = 0;
+    /** Set while a song is being reloaded: its position passes through 0 without really playing. */
+    let reloaded: { id: string; at: number } | null = null;
+    /* iPhone: iOS stops the song on leaving while YouTube can go on reporting "playing". So look at
+     * whether the song really moves, and if it does not, go through the ways to start it again.
+     * Which one iOS accepts differs by version, so the one that worked is tried first next time. */
+    const ways: [string, (p: YTPlayerInstance, id: string, at: number) => void][] = [
+      ["putar", (p) => p.playVideo()],
+      ["jeda lalu putar", (p) => {
+        p.pauseVideo();
+        window.setTimeout(() => wantPlayRef.current && playerRef.current === p && p.playVideo(), 150);
+      }],
+      ["geser lalu putar", (p, _id, at) => {
+        p.seekTo(at, true);
+        p.playVideo();
+      }],
+      ["muat ulang", (p, id, at) => {
+        reloaded = { id, at };
+        p.loadVideoById(id, at);
+        p.playVideo();
+      }],
+      ["lepas penjaga lalu putar", (p) => {
+        stopKeepAlive(); // last: with no sound left iOS may freeze the page here
+        p.playVideo();
+      }],
+    ];
+    let way = Number(readStored(BG_WAY_KEY)) || 0;
+    let tried = -1;
     const keepPlayingIOS = (p: YTPlayerInstance, state: number | undefined) => {
       if (Date.now() < checkAfterRef.current) return;
+      if (state === 1 && Date.now() - leftAt < 950) return; // YouTube reports its position too rarely to judge sooner
       const time = p.playerInfo?.currentTime ?? p.getCurrentTime();
-      const moved = Math.abs(time - lastTime) > 0.2;
+      const id = currentTrackRef.current?.id || "";
+      if (reloaded && reloaded.id !== id) reloaded = null;
+      const moved = Math.abs(time - lastTime) > 0.2 && (!reloaded || time > reloaded.at + 0.2);
       lastTime = time;
       if (moved) {
+        if (tried >= 0) {
+          logBackground(`LAGU JALAN LAGI dengan cara: ${ways[tried][0]}`);
+          way = tried;
+          tried = -1;
+          try {
+            localStorage.setItem(BG_WAY_KEY, String(way));
+          } catch {
+            // storage full or blocked
+          }
+        }
+        reloaded = null;
         stalledAtRef.current = null;
         bgTriesRef.current = 0;
         bufferingChecks = 0;
@@ -918,22 +974,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (bgTriesRef.current >= 20) return;
       bufferingChecks = 0;
       bgTriesRef.current++;
-      checkAfterRef.current = Date.now() + 1500;
-      logBackground(`lagu berhenti di ${time.toFixed(1)} (status ${state}, penjaga ${isKeptAlive() ? "jalan" : "mati"}), jeda lalu putar`);
-      // The silent audio must not stop, not even for a moment: with no sound left iOS freezes the
-      // page, and the play below would never run.
+      tried = tried < 0 ? way : (tried + 1) % ways.length;
+      logBackground(`diam di ${time.toFixed(1)} (status ${state}, penjaga ${isKeptAlive() ? "jalan" : "mati"}), coba: ${ways[tried][0]}`);
+      const pause = tried === 3 ? 2500 : 900; // reloading takes longer
+      checkAfterRef.current = Date.now() + pause;
+      window.setTimeout(keepPlaying, pause + 50);
       startKeepAlive();
-      p.pauseVideo();
-      window.setTimeout(() => {
-        if (!wantPlayRef.current || playerRef.current !== p) return;
-        p.playVideo();
-      }, 150);
+      ways[tried][1](p, id, reloaded?.at ?? time);
     };
     const keepPlaying = () => {
       if (!document.hidden) {
         bgTriesRef.current = 0;
         return;
       }
+      if (lastTick && Date.now() - lastTick > 4000) logBackground(`halaman dibekukan ${Math.round((Date.now() - lastTick) / 1000)} detik`);
+      lastTick = Date.now();
       const p = playerRef.current;
       if (!p || !playerReadyRef.current || !currentTrackRef.current || !wantPlayRef.current) return;
       if (isLocal(currentTrackRef.current.id)) return; // native audio keeps itself going
@@ -959,15 +1014,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const bgTimer = window.setInterval(keepPlaying, 1200);
     const onHidden = () => {
       if (!document.hidden) {
+        const away = leftAt ? Date.now() - leftAt : 0;
+        const id = currentTrackRef.current?.id;
+        const time = playerRef.current?.playerInfo?.currentTime ?? 0;
+        const silent = stalledAtRef.current !== null || Math.abs(time - leftTime) < 0.5;
+        if (leftAt && lastTick && Date.now() - lastTick > 4000) logBackground(`halaman dibekukan ${Math.round((Date.now() - lastTick) / 1000)} detik`);
         endBackgroundLog("kembali ke aplikasi");
+        leftAt = 0;
+        if (isIOS() && id && !isLocal(id) && wantPlayRef.current && away > 4000 && silent) setBgReport(readBackgroundLog());
         return;
       }
       bgTriesRef.current = 0;
+      tried = -1;
+      reloaded = null;
+      leftAt = 0;
       stalledAtRef.current = null;
       const track = currentTrackRef.current;
       if (!track || !wantPlayRef.current) return;
       const floating = Array.from(document.querySelectorAll("video")).some(
-        (v) => document.pictureInPictureElement === v || (v as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode === "picture-in-picture"
+        (v) => (v as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen || document.pictureInPictureElement === v || (v as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode === "picture-in-picture"
       );
       const ios = /OS (\d+[_.]\d+)/.exec(navigator.userAgent)?.[1].replace("_", ".") || "-";
       startBackgroundLog(
@@ -978,6 +1043,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (isIOS() && !isLocal(track.id)) {
         // Compare from here on; iOS pauses the song a moment after this event.
         lastTime = playerRef.current?.playerInfo?.currentTime ?? 0;
+        leftTime = lastTime;
+        leftAt = lastTick = Date.now();
         checkAfterRef.current = Date.now() + 450;
         startKeepAlive();
         for (const ms of [500, 1000]) window.setTimeout(keepPlaying, ms);
@@ -1442,6 +1509,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       togglePlay,
       userPlay,
       userPause,
+      bgReport,
+      closeBgReport,
       nextTrack,
       prevTrack,
       seekTo,
@@ -1481,7 +1550,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       toggleMute,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentTrack, isPlaying, wantsPlay, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, userPlay, userPause, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, deleteLocalTrack, volume, muted, seekBy, setVolume, toggleMute]
+    [bgReport, closeBgReport, currentTrack, isPlaying, wantsPlay, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, userPlay, userPause, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, deleteLocalTrack, volume, muted, seekBy, setVolume, toggleMute]
   );
 
   return (

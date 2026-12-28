@@ -3610,6 +3610,32 @@ a {
   right: 2px;
 }
 
+.bg-report {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  top: calc(var(--safe-top) + 56px);
+  z-index: 320;
+  max-width: 480px;
+  margin: 0 auto;
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: #1b1f2b;
+  color: #f3f3f4;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+}
+
+.bg-report pre {
+  margin: 0;
+  max-height: 55vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .pip-body {
   margin: 0;
   height: 100vh;

@@ -16,8 +16,8 @@ import type { LyricLine, Track } from "@/types/music";
  * - "video": Chrome Android, Safari iOS/macOS. Browsers only float <video> there, so the
  *   artwork, title and progress are drawn on a canvas and streamed into a muted video.
  *   The PiP window's play/pause and next/previous buttons drive the real player.
- * - "card": iPhone Home Screen app. iOS opens no floating window there, so a small card
- *   inside the app takes its place. It is also the fallback when Safari refuses the window.
+ * - "card": iPhone Home Screen app. iOS opens no floating window there, so the widget video goes
+ *   full screen instead. A small card inside the app is the fallback, also for Safari.
  * - "none": not supported; the button is hidden.
  *
  * This window never carries the sound: that comes from the app's YouTube player, and the
@@ -58,11 +58,18 @@ function detectMode(): PipMode {
 type SafariVideo = HTMLVideoElement & {
   webkitPresentationMode?: string;
   webkitSetPresentationMode?: (m: string) => void;
+  webkitDisplayingFullscreen?: boolean;
+  webkitEnterFullscreen?: () => void;
 };
 
 /** Some iPhones only report floating through Safari's own property. */
 function isFloating(v: SafariVideo | null): boolean {
   return Boolean(v && (document.pictureInPictureElement === v || v.webkitPresentationMode === "picture-in-picture"));
+}
+
+/** Floating, or filling the iPhone's screen. */
+function isShown(v: SafariVideo | null): boolean {
+  return isFloating(v) || Boolean(v?.webkitDisplayingFullscreen);
 }
 
 /** Longest wait for the widget to open before telling the listener. */
@@ -335,7 +342,8 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         if (syncing.current) return;
         window.setTimeout(() => {
           const v = videoRef.current;
-          if (!v || !v.paused || !isFloating(v)) return;
+          if (!v || !v.paused || !isShown(v)) return;
+          if (document.hidden && !isFloating(v)) return; // iOS paused the full-screen video on leaving
           const s = stateRef.current;
           if (!s.playing) {
             if (Date.now() < resumeUntil.current) {
@@ -353,17 +361,19 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
           // Leaving the app can pause this silent video by itself: restart it, don't stop the music.
           if (Date.now() - lastSwitchRef.current < LEAVE_WINDOW_MS && stateRef.current.wants()) v.play().catch(() => {});
           else stateRef.current.pause();
-        }, 300);
+        }, isFloating(videoRef.current) ? 300 : 900); // full screen: leave time to see whether the app was left
       });
       video.addEventListener("play", () => {
         // Never skip this: a tap on the widget's play button may land while the video is being synced.
-        if (!isFloating(video) || video?.paused) return;
+        if (!isShown(video) || video?.paused) return;
         if (!stateRef.current.playing) logBackground("tombol putar di widget");
         stateRef.current.play();
       });
       video.addEventListener("enterpictureinpicture", () => setVideoActive(true));
       video.addEventListener("leavepictureinpicture", () => setVideoActive(false));
-      video.addEventListener("webkitpresentationmodechanged", () => setVideoActive(isFloating(videoRef.current)));
+      video.addEventListener("webkitbeginfullscreen", () => setVideoActive(true));
+      video.addEventListener("webkitendfullscreen", () => setVideoActive(isFloating(videoRef.current)));
+      video.addEventListener("webkitpresentationmodechanged", () => setVideoActive(isShown(videoRef.current)));
     }
     return video;
   }, []);
@@ -441,7 +451,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
 
   // Any tap gets the video ready (picking a song, for example), well before the widget button is used.
   useEffect(() => {
-    if (mode !== "video") return;
+    if (mode !== "video" && mode !== "card") return;
     primeVideo();
     document.addEventListener("click", primeVideo, true);
     return () => {
@@ -473,7 +483,16 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         win.addEventListener("pagehide", () => setDocWin(null), { once: true });
         setDocWin(win);
       } else if (mode === "card") {
-        setCard(true);
+        const v = primeVideo() as SafariVideo;
+        lastSwitchRef.current = Date.now();
+        v.play().catch(() => {});
+        try {
+          v.webkitEnterFullscreen?.(); // must be asked for inside the tap
+        } catch {
+          // no picture yet: the card below takes over
+        }
+        await wait(1000);
+        if (!v.webkitDisplayingFullscreen) setCard(true);
       } else if (mode === "video") {
         hintedRef.current = true;
         const reason = await Promise.race([openVideo(), wait(OPEN_LIMIT_MS).then(() => NOT_READY)]);
@@ -495,7 +514,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
     } catch {
       player.showIslandToast("Widget tidak bisa dibuka di browser ini");
     }
-  }, [mode, openVideo, player]);
+  }, [mode, openVideo, player, primeVideo]);
 
   // Keep the canvas artwork image in sync with the current track.
   useEffect(() => {
