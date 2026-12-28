@@ -121,7 +121,8 @@ interface PlayerContextValue {
   togglePlay: () => void;
   /** Explicit intent, safe to repeat: used by the lock screen and the widget. */
   userPlay: () => void;
-  userPause: () => void;
+  /** While iOS has silently stopped the song, a pause tap restarts it instead, unless `final`. */
+  userPause: (final?: boolean) => void;
   nextTrack: () => void;
   prevTrack: () => void;
   seekTo: (sec: number) => void;
@@ -239,6 +240,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytReadyRef = useRef<boolean>(false);
   const audioRef = useRef<AudioEngine | null>(null);
   const keepPlayingRef = useRef<() => void>(() => {});
+  /** iPhone: no restart attempts before this time, so they never cut into one already under way. */
+  const checkAfterRef = useRef(0);
+  /** iPhone: position at which the song was found silently stopped in the background. */
+  const stalledAtRef = useRef<number | null>(null);
   /** An own file has played, so the system controls carry its settings. */
   const usedAudioRef = useRef(false);
   /** Own files that failed in a row; stops auto-skip from running through a whole queue. */
@@ -813,13 +818,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!currentTrackRef.current || !playerReadyRef.current) return;
     wantPlayRef.current = true;
     bgTriesRef.current = 0;
+    checkAfterRef.current = Date.now() + 1500;
     if (isIOS() && !isLocal(currentTrackRef.current.id)) startKeepAlive();
     playerRef.current?.playVideo();
     // In the background the phone may refuse; let the player report the real state there.
     if (!document.hidden) setIsPlaying(true);
   }, []);
 
-  const userPause = useCallback(() => {
+  const userPause = useCallback((final = false) => {
+    const p = playerRef.current;
+    const at = stalledAtRef.current;
+    stalledAtRef.current = null; // a second tap always pauses
+    if (!final && at !== null && document.hidden && wantPlayRef.current && p && Math.abs((p.playerInfo?.currentTime ?? at) - at) <= 0.2) {
+      // The controls say "playing" but iOS has stopped the sound: this tap can start it again.
+      logBackground("ketukan jeda saat lagu berhenti: diputar lagi");
+      checkAfterRef.current = Date.now() + 1500;
+      startKeepAlive();
+      p.pauseVideo();
+      p.playVideo();
+      return;
+    }
     wantPlayRef.current = false;
     stopKeepAlive();
     if (playerReadyRef.current) playerRef.current?.pauseVideo();
@@ -879,26 +897,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
      * it, retry every 1.2 s, capped at 20 tries per hidden spell so a browser that blocks
      * background media is not hammered. Any deliberate pause clears wantPlayRef first. */
     let lastTime = 0;
-    let checkAfter = 0;
     let bufferingChecks = 0;
     /* iPhone: iOS stops the song on leaving while YouTube can go on reporting "playing", and then
      * playVideo() alone does nothing. So look at whether the song really moves, and if it does not,
      * do what works by hand: pause, then play. */
     const keepPlayingIOS = (p: YTPlayerInstance, state: number | undefined) => {
-      if (Date.now() < checkAfter) return;
+      if (Date.now() < checkAfterRef.current) return;
       const time = p.playerInfo?.currentTime ?? p.getCurrentTime();
       const moved = Math.abs(time - lastTime) > 0.2;
       lastTime = time;
       if (moved) {
+        stalledAtRef.current = null;
         bgTriesRef.current = 0;
         bufferingChecks = 0;
         return;
       }
       if (state === 3 && bufferingChecks++ < 4) return; // loading: give it about 5 s
-      if (state === 0 || bgTriesRef.current >= 20) return;
+      if (state === 0) return;
+      stalledAtRef.current = time;
+      if (bgTriesRef.current >= 20) return;
       bufferingChecks = 0;
       bgTriesRef.current++;
-      checkAfter = Date.now() + 1500;
+      checkAfterRef.current = Date.now() + 1500;
       logBackground(`lagu berhenti di ${time.toFixed(1)} (status ${state}, penjaga ${isKeptAlive() ? "jalan" : "mati"}), jeda lalu putar`);
       // The silent audio must not stop, not even for a moment: with no sound left iOS freezes the
       // page, and the play below would never run.
@@ -943,6 +963,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       bgTriesRef.current = 0;
+      stalledAtRef.current = null;
       const track = currentTrackRef.current;
       if (!track || !wantPlayRef.current) return;
       const floating = Array.from(document.querySelectorAll("video")).some(
@@ -957,7 +978,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (isIOS() && !isLocal(track.id)) {
         // Compare from here on; iOS pauses the song a moment after this event.
         lastTime = playerRef.current?.playerInfo?.currentTime ?? 0;
-        checkAfter = Date.now() + 450;
+        checkAfterRef.current = Date.now() + 450;
         startKeepAlive();
         for (const ms of [500, 1000]) window.setTimeout(keepPlaying, ms);
       } else keepPlaying(); // at once: the phone may freeze the page before the first tick
@@ -1045,14 +1066,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     };
     safe("play", userPlay);
-    safe("pause", userPause);
+    safe("pause", () => userPause());
     if (isIOS() && !isLocal(currentTrack.id)) {
       if (usedAudioRef.current) for (const a of ["stop", "seekto", "seekbackward", "seekforward"] as MediaSessionAction[]) safe(a, null);
       safe("nexttrack", () => nextTrack());
       safe("previoustrack", () => prevTrack());
       return;
     }
-    safe("stop", userPause);
+    safe("stop", () => userPause(true));
     safe("nexttrack", () => nextTrack());
     safe("previoustrack", () => prevTrack());
     safe("seekto", (d) => {

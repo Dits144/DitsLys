@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Heart, Pause, PictureInPicture2, Play, SkipBack, SkipForward } from "lucide-react";
+import { Heart, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 import { formatTime, getProgressSnapshot, isIOS, usePlayer, useProgressSelector } from "@/context/PlayerContext";
 import { endBackgroundLog, logBackground, startBackgroundLog } from "@/lib/backgroundLog";
 import { isLocal } from "@/lib/localMusic";
@@ -16,6 +16,8 @@ import type { LyricLine, Track } from "@/types/music";
  * - "video": Chrome Android, Safari iOS/macOS. Browsers only float <video> there, so the
  *   artwork, title and progress are drawn on a canvas and streamed into a muted video.
  *   The PiP window's play/pause and next/previous buttons drive the real player.
+ * - "card": iPhone Home Screen app. iOS opens no floating window there, so a small card
+ *   inside the app takes its place. It is also the fallback when Safari refuses the window.
  * - "none": not supported; the button is hidden.
  *
  * This window never carries the sound: that comes from the app's YouTube player, and the
@@ -28,7 +30,7 @@ const LEAVE_WINDOW_MS = 1500;
 /** How long a song the phone paused gets to come back. The running widget keeps the page awake meanwhile. */
 const RESUME_WINDOW_MS = 12000;
 
-type PipMode = "document" | "video" | "none";
+type PipMode = "document" | "video" | "card" | "none";
 
 interface PipValue {
   mode: PipMode;
@@ -46,7 +48,7 @@ function detectMode(): PipMode {
   if (typeof window === "undefined") return "none";
   if ("documentPictureInPicture" in window) return "document";
   // Opened from the Home Screen icon, iOS reports picture-in-picture as available but never opens it.
-  if (isIOS() && window.matchMedia("(display-mode: standalone)").matches) return "none";
+  if (isIOS() && window.matchMedia("(display-mode: standalone)").matches) return "card";
   const v = document.createElement("video") as HTMLVideoElement & { webkitSupportsPresentationMode?: (m: string) => boolean };
   if (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === "function") return "video";
   if (typeof v.webkitSupportsPresentationMode === "function" && v.webkitSupportsPresentationMode("picture-in-picture")) return "video";
@@ -263,8 +265,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<PipMode>("none");
   const [docWin, setDocWin] = useState<DocPipWindow | null>(null);
   const [videoActive, setVideoActive] = useState(false);
-  /** iPhone refused to open the widget (failure code): the video is on screen with Apple's own buttons. */
-  const [manual, setManual] = useState("");
+  const [card, setCard] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -300,6 +301,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => setMode(detectMode()), []);
 
   const close = useCallback(() => {
+    setCard(false);
     if (docWin) docWin.close();
     const v = videoRef.current as SafariVideo | null;
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
@@ -344,7 +346,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
             // the widget's play button. Forcing it further leaves YouTube flickering when that tap comes.
             if (isIOS() && s.track && !isLocal(s.track.id) && !s.loading && s.wants()) {
               logBackground("menunggu tombol putar di widget");
-              s.pause();
+              s.pause(true);
             }
             return;
           }
@@ -470,6 +472,8 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
         win.document.body.classList.add("pip-body");
         win.addEventListener("pagehide", () => setDocWin(null), { once: true });
         setDocWin(win);
+      } else if (mode === "card") {
+        setCard(true);
       } else if (mode === "video") {
         hintedRef.current = true;
         const reason = await Promise.race([openVideo(), wait(OPEN_LIMIT_MS).then(() => NOT_READY)]);
@@ -477,9 +481,16 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
           startBackgroundLog(`widget gagal dibuka | ${reason} | siap ${videoRef.current?.readyState} | ${navigator.userAgent}`);
           endBackgroundLog("selesai");
         }
-        if (reason && isIOS()) setManual(failCode(reason));
-        else if (reason) player.showIslandToast(`Widget gagal (${failCode(reason)}), coba lagi`, 8000);
-        else player.showIslandToast("Kalau lagu terjeda, ketuk ▶ di widget");
+        if (reason && isIOS()) setCard(true);
+        if (reason) player.showIslandToast(`Widget gagal (${failCode(reason)}), coba lagi`, 8000);
+        else {
+          setCard(false);
+          // Opening the window can pause the song: start it again unless the listener paused it.
+          window.setTimeout(() => {
+            const s = stateRef.current;
+            if (s.wants() && !s.playing && !s.loading) s.play();
+          }, 600);
+        }
       }
     } catch {
       player.showIslandToast("Widget tidak bisa dibuka di browser ini");
@@ -499,7 +510,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
 
   // Redraw the video frame while floating; keep its paused state in step with the player.
   useEffect(() => {
-    if (!videoActive && !manual) return;
+    if (!videoActive) return;
     const video = videoRef.current;
     if (!video) return;
     draw();
@@ -525,28 +536,7 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
       clearInterval(iv);
       window.clearTimeout(late);
     };
-  }, [draw, videoActive, manual, player.isPlaying, player.wantsPlay, player.currentTrack]);
-
-  // Last resort on iPhone: a tap on Apple's own picture-in-picture button is always accepted as a tap.
-  useEffect(() => {
-    if (videoActive) setManual("");
-  }, [videoActive]);
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!manual || !video) return;
-    video.controls = true;
-    video.classList.add("pip-video--manual");
-    video.removeAttribute("aria-hidden");
-    video.setAttribute("aria-label", "Video widget");
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setManual("");
-    document.addEventListener("keydown", onKey);
-    return () => {
-      video.controls = false;
-      video.classList.remove("pip-video--manual");
-      video.setAttribute("aria-hidden", "true");
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [manual]);
+  }, [draw, videoActive, player.isPlaying, player.wantsPlay, player.currentTrack]);
 
   // Let the browser open the floating player automatically when the user switches away
   // (Chrome's automatic picture-in-picture for media sites), where supported.
@@ -569,29 +559,22 @@ export function PipProvider({ children }: { children: React.ReactNode }) {
   }, [mode, open]);
 
   const value = useMemo<PipValue>(
-    () => ({ mode, active: Boolean(docWin) || videoActive, open, close }),
-    [mode, docWin, videoActive, open, close]
+    () => ({ mode, active: Boolean(docWin) || videoActive || card, open, close }),
+    [mode, docWin, videoActive, card, open, close]
   );
 
   return (
     <PipContext.Provider value={value}>
       {children}
       {docWin && createPortal(<PipPlayer />, docWin.document.body)}
-      {manual &&
-        createPortal(
-          <div className="pip-manual" role="dialog" aria-label="Buka widget">
-            <p>
-              Ketuk videonya, lalu ketuk ikon dua kotak <PictureInPicture2 size={18} aria-label="gambar dalam gambar" /> di pojoknya.
-            </p>
-            <div className="pip-manual__foot">
-              <span>Kode {manual}</span>
-              <button className="btn btn--primary btn--sm" autoFocus onClick={() => setManual("")}>
-                Tutup
-              </button>
-            </div>
-          </div>,
-          document.body
-        )}
+      {card && player.currentTrack && (
+        <div className="pip-card" role="region" aria-label="Widget pemutar">
+          <PipPlayer />
+          <button className="pip__btn pip-card__close" onClick={close} aria-label="Tutup widget">
+            <X size={16} />
+          </button>
+        </div>
+      )}
     </PipContext.Provider>
   );
 }
