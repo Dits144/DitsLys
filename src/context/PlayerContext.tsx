@@ -41,6 +41,8 @@ interface YTPlayerInstance {
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
   getCurrentTime: () => number;
+  /** What the player last reported. getCurrentTime() keeps counting on its own while the state is "playing". */
+  playerInfo?: { currentTime?: number };
   getDuration: () => number;
   setPlaybackRate: (rate: number) => void;
   setPlaybackQuality?: (suggestedQuality: string) => void;
@@ -876,6 +878,36 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
      * some browsers pause the YouTube iframe on their own. If the listener did not pause
      * it, retry every 1.2 s, capped at 20 tries per hidden spell so a browser that blocks
      * background media is not hammered. Any deliberate pause clears wantPlayRef first. */
+    let lastTime = 0;
+    let checkAfter = 0;
+    let bufferingChecks = 0;
+    /* iPhone: iOS stops the song on leaving while YouTube can go on reporting "playing", and then
+     * playVideo() alone does nothing. So look at whether the song really moves, and if it does not,
+     * do what works by hand: pause, then play. */
+    const keepPlayingIOS = (p: YTPlayerInstance, state: number | undefined) => {
+      if (Date.now() < checkAfter) return;
+      const time = p.playerInfo?.currentTime ?? p.getCurrentTime();
+      const moved = Math.abs(time - lastTime) > 0.2;
+      lastTime = time;
+      if (moved) {
+        bgTriesRef.current = 0;
+        bufferingChecks = 0;
+        return;
+      }
+      if (state === 3 && bufferingChecks++ < 4) return; // loading: give it about 5 s
+      if (state === 0 || bgTriesRef.current >= 20) return;
+      bufferingChecks = 0;
+      bgTriesRef.current++;
+      checkAfter = Date.now() + 1800;
+      logBackground(`lagu berhenti di ${time.toFixed(1)} (status ${state}), jeda lalu putar`);
+      stopKeepAlive();
+      p.pauseVideo();
+      window.setTimeout(() => {
+        if (!wantPlayRef.current || playerRef.current !== p) return;
+        startKeepAlive();
+        p.playVideo();
+      }, 250);
+    };
     const keepPlaying = () => {
       if (!document.hidden) {
         bgTriesRef.current = 0;
@@ -885,6 +917,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!p || !playerReadyRef.current || !currentTrackRef.current || !wantPlayRef.current) return;
       if (isLocal(currentTrackRef.current.id)) return; // native audio keeps itself going
       const state = (p as unknown as { getPlayerState?: () => number }).getPlayerState?.();
+      if (isIOS()) {
+        keepPlayingIOS(p, state);
+        return;
+      }
       if (state === 1) {
         bgTriesRef.current = 0;
         return;
@@ -917,7 +953,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           window.matchMedia("(display-mode: standalone)").matches ? "ikon layar utama" : "tab browser"
         } | iOS ${ios} | ${isLocal(track.id) ? "Musik Saya" : "YouTube"} | penjaga ${isKeptAlive() ? "jalan" : "mati"} | versi ${process.env.NEXT_PUBLIC_APP_VERSION || "dev"}`
       );
-      keepPlaying(); // at once: the phone may freeze the page before the first tick
+      if (isIOS() && !isLocal(track.id)) {
+        // Compare from here on; iOS pauses the song a moment after this event.
+        lastTime = playerRef.current?.playerInfo?.currentTime ?? 0;
+        checkAfter = Date.now() + 700;
+        window.setTimeout(keepPlaying, 750);
+      } else keepPlaying(); // at once: the phone may freeze the page before the first tick
     };
     document.addEventListener("visibilitychange", onHidden);
     document.addEventListener("visibilitychange", onVisible);
