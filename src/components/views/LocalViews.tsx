@@ -10,6 +10,7 @@ import { useAppUI } from "../AppUI";
 import { usePageMeta } from "../layout/PageMeta";
 import { SongRow, TrackList, TrackListHeader } from "../music/SongRow";
 import { EmptyState } from "../ui/States";
+import { PlaylistSuggestions } from "./MixView";
 import { Hero, LikedCover, NoTracks, PlayActions, PlaylistCover, useTrackFilter } from "./Collection";
 
 function subLine(tracks: Track[]): string {
@@ -228,6 +229,7 @@ export function PlaylistView({ id }: { id: string }) {
       ) : (
         <TrackList tracks={filtered} showHeader query={q} playlistId={pl.id} label={pl.name} />
       )}
+      {!reorder && !q && pl.tracks.length > 0 && <PlaylistSuggestions playlist={pl} />}
     </div>
   );
 }

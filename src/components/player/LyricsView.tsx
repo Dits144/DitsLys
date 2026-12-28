@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
-import { Loader2, Mic2, MicVocal } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Loader2, Mic2, MicVocal, Share2 } from "lucide-react";
 import { useAppUI } from "../AppUI";
 import { usePlayer, useProgressSelector } from "@/context/PlayerContext";
 import type { LyricLine } from "@/types/music";
+import { LyricShare } from "./LyricShare";
 
 function activeIndex(lines: LyricLine[], t: number): number {
   let lo = 0;
@@ -45,6 +46,7 @@ export function LyricsView({ scrollRef }: { scrollRef: React.RefObject<HTMLEleme
   const active = useActiveLyricIndex();
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const userScrollUntil = useRef(0);
+  const [sharing, setSharing] = useState(false);
 
   // Pause auto-follow for a few seconds after the listener scrolls manually.
   useEffect(() => {
@@ -100,6 +102,11 @@ export function LyricsView({ scrollRef }: { scrollRef: React.RefObject<HTMLEleme
             <MicVocal size={14} aria-hidden /> Mode karaoke
           </button>
         )}
+        {lyrics.some((l) => l.text) && (
+          <button className="chip" onClick={() => setSharing(true)}>
+            <Share2 size={14} aria-hidden /> Bagikan lirik
+          </button>
+        )}
         <button className="chip" aria-pressed={karaoke} onClick={toggleKaraoke} title="Ganti audio ke versi tanpa vokal (jika tersedia)">
           <Mic2 size={14} aria-hidden /> Tanpa vokal
         </button>
@@ -109,6 +116,8 @@ export function LyricsView({ scrollRef }: { scrollRef: React.RefObject<HTMLEleme
           </span>
         )}
       </div>
+
+      {sharing && <LyricShare key={currentTrack.id} track={currentTrack} lyrics={lyrics} start={active} onClose={() => setSharing(false)} />}
 
       {!lyricsLoading && lyricsNote && <p className="lyrics-note">{lyricsNote}</p>}
 

@@ -3610,30 +3610,195 @@ a {
   right: 2px;
 }
 
-.bg-report {
-  position: fixed;
-  left: 12px;
-  right: 12px;
-  top: calc(var(--safe-top) + 56px);
-  z-index: 320;
-  max-width: 480px;
-  margin: 0 auto;
-  display: grid;
-  gap: 10px;
-  padding: 14px;
-  border-radius: 14px;
-  background: #1b1f2b;
-  color: #f3f3f4;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+/* Recap ("Kilas Balik") and shared pictures */
+.recap-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  margin-bottom: 28px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: #8c3b2a;
+  color: #fff;
+  text-align: left;
 }
 
-.bg-report pre {
+.recap-banner > span {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  font-size: var(--fs-13);
+}
+
+.recap-banner strong {
+  font-size: var(--fs-16);
+  font-weight: 800;
+}
+
+.recap {
+  position: fixed;
+  inset: 0;
+  z-index: 115;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px);
+  background: #3a1a14;
+  color: #fff;
+  animation: fade var(--dur-2) var(--ease);
+  --text: #fff;
+  --text-2: rgba(255, 255, 255, 0.76);
+}
+
+.recap__top,
+.recap__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(100%, 480px);
+  margin: 0 auto;
+}
+
+.recap__top .icon-btn {
+  color: #fff;
+}
+
+.recap__bars {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+}
+
+.recap__bars span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.recap__bars .is-on {
+  background: #fff;
+}
+
+.recap__slide {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 16px;
+  text-align: center;
+  animation: rise var(--dur-3) var(--ease);
+}
+
+.recap__slide p {
   margin: 0;
-  max-height: 55vh;
-  overflow: auto;
-  white-space: pre-wrap;
-  font-size: 12px;
-  line-height: 1.45;
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.recap__big,
+.recap__name {
+  margin: 0;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.recap__big {
+  font-size: clamp(2.75rem, 13vw, 5rem);
+}
+
+.recap__name {
+  max-width: 22ch;
+  font-size: var(--fs-24);
+}
+
+.recap__art {
+  width: min(48vw, 220px);
+  aspect-ratio: 1;
+  border-radius: var(--r-lg);
+  object-fit: cover;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.recap__list {
+  width: min(100%, 380px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: r;
+  text-align: left;
+}
+
+.recap__list li {
+  counter-increment: r;
+  display: flex;
+  gap: 12px;
+  padding: 7px 0;
+  font-weight: 700;
+}
+
+.recap__list li::before {
+  content: counter(r);
+  width: 1.2em;
+  color: var(--text-2);
+}
+
+.recap__list li span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-preview {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  min-height: 0;
+}
+
+.share-preview img,
+.share-preview__wait {
+  height: min(52dvh, 480px);
+  aspect-ratio: 4 / 5;
+  border-radius: var(--r-lg);
+}
+
+.share-preview__wait {
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.lyric-pick {
+  display: grid;
+  gap: 4px;
+  max-height: 46dvh;
+  margin-top: 16px;
+  overflow-y: auto;
+}
+
+.lyric-pick button {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  color: var(--text-2);
+  font-weight: 700;
+  text-align: left;
+}
+
+.lyric-pick button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .pip-body {

@@ -14,6 +14,7 @@ import { usePageMeta } from "../layout/PageMeta";
 import { TrackList } from "../music/SongRow";
 import { PlaybackSettings, Setting, Switch } from "../player/PlaybackSettings";
 import { ImportDialog } from "./ImportDialog";
+import { RecapBanner } from "./Recap";
 
 const EMPTY: PlayStats = { totalPlays: 0, minutesListened: 0, trackCounts: {}, artistCounts: {} };
 
@@ -85,6 +86,8 @@ export function ProfileView({ onShortcuts }: { onShortcuts: () => void }) {
         <h1 className="page-title">Profil</h1>
         <p className="page-sub">Semua data tersimpan di perangkat ini, tanpa akun.</p>
       </div>
+
+      <RecapBanner />
 
       <section className="section" aria-labelledby="stats-h">
         <div className="section__head">

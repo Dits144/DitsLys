@@ -21,6 +21,7 @@ export type View =
   | { name: "profile" }
   | { name: "download" }
   | { name: "browse"; id: string }
+  | { name: "mix"; id: string }
   | { name: "playlist"; id: string };
 
 type HistoryState = { __ditslys: true; idx: number; view: View };
@@ -40,6 +41,7 @@ function viewToUrl(view: View): string {
       if (view.tab && view.tab !== "all") p.set("tab", view.tab);
       break;
     case "browse":
+    case "mix":
     case "playlist":
       p.set("v", view.name);
       p.set("id", view.id);
@@ -69,6 +71,7 @@ export function urlToView(search: string): View {
     case "download":
       return { name: v };
     case "browse":
+    case "mix":
     case "playlist": {
       const id = p.get("id");
       return id ? { name: v, id } : { name: "home" };

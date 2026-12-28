@@ -5,6 +5,9 @@ import React, { useEffect, useRef } from "react";
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** Open traps, newest last: only the one on top reacts to keys. */
+const traps: symbol[] = [];
+
 /** Traps focus inside `ref`, closes on Escape, restores focus on unmount. */
 export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onClose: () => void, active = true) {
   const closeRef = useRef(onClose);
@@ -12,12 +15,15 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onClose: 
 
   useEffect(() => {
     if (!active) return;
+    const me = Symbol();
+    traps.push(me);
     const previous = document.activeElement as HTMLElement | null;
     const el = ref.current;
     const first = el?.querySelector<HTMLElement>("[data-autofocus]") || el?.querySelector<HTMLElement>(FOCUSABLE);
     (first || el)?.focus();
 
     const onKey = (e: KeyboardEvent) => {
+      if (traps.at(-1) !== me) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         closeRef.current();
@@ -41,6 +47,7 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onClose: 
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
+      traps.splice(traps.indexOf(me), 1);
       if (previous && document.contains(previous)) previous.focus();
     };
   }, [ref, active]);

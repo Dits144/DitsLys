@@ -22,6 +22,7 @@ import { LibraryView } from "./views/LibraryView";
 import { BrowseView } from "./views/BrowseView";
 import { MyMusicView } from "./views/MyMusicView";
 import { LikedView, PlaylistView, RecentView } from "./views/LocalViews";
+import { MixView } from "./views/MixView";
 import { SHORTCUTS } from "./views/ProfileView";
 import { PwaProvider } from "./pwa/PwaProvider";
 import { InstallGuide, NetworkStatus, UpdatePrompt } from "./pwa/PwaUI";
@@ -81,24 +82,11 @@ function Routes({ onShortcuts }: { onShortcuts: () => void }) {
       return <DownloadView />;
     case "browse":
       return <BrowseView key={view.id} id={view.id} />;
+    case "mix":
+      return <MixView key={view.id} id={view.id} />;
     case "playlist":
       return <PlaylistView key={view.id} id={view.id} />;
   }
-}
-
-/** iPhone: shown on coming back when the song stayed silent, so the reason can be passed on. */
-function BackgroundReport() {
-  const { bgReport, closeBgReport } = usePlayer();
-  if (!bgReport) return null;
-  return (
-    <div className="bg-report" role="dialog" aria-label="Hasil tes latar belakang">
-      <strong>Lagu berhenti saat kamu keluar</strong>
-      <pre tabIndex={0}>{bgReport}</pre>
-      <button className="btn btn--primary btn--sm" autoFocus onClick={closeBgReport}>
-        Tutup
-      </button>
-    </div>
-  );
 }
 
 function Toasts() {
@@ -332,7 +320,6 @@ function Shell() {
       <KaraokeMode />
       <ContextMenu />
       <Toasts />
-      <BackgroundReport />
       <UpdatePrompt />
       <InstallGuide />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}

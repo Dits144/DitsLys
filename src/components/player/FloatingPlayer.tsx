@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Heart, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 import { formatTime, getProgressSnapshot, isIOS, usePlayer, useProgressSelector } from "@/context/PlayerContext";
 import { endBackgroundLog, logBackground, startBackgroundLog } from "@/lib/backgroundLog";
+import { proxied, wrapText } from "@/lib/canvas";
 import { isLocal } from "@/lib/localMusic";
 import type { LyricLine, Track } from "@/types/music";
 
@@ -90,20 +91,6 @@ function failCode(reason: string): string {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Same-origin URL for artwork so the canvas isn't tainted. */
-function proxied(src: string): string {
-  if (!src || src.startsWith("/")) return src;
-  try {
-    const u = new URL(src);
-    if (["i.ytimg.com", "yt3.googleusercontent.com", "lh3.googleusercontent.com", "yt3.ggpht.com"].includes(u.hostname)) {
-      return `/api/thumb?url=${encodeURIComponent(src)}`;
-    }
-  } catch {
-    // ignore
-  }
-  return src;
-}
-
 function copyStyles(target: Document) {
   for (const sheet of Array.from(document.styleSheets)) {
     try {
@@ -180,24 +167,6 @@ function PipPlayer() {
 
 const CANVAS_W = 360;
 const CANVAS_H = 640;
-
-function wrapText(ctx: CanvasRenderingContext2D, text: string, max: number, maxLines: number): string[] {
-  const out: string[] = [];
-  let line = "";
-  for (const word of text.split(/\s+/)) {
-    const next = line ? `${line} ${word}` : word;
-    if (line && ctx.measureText(next).width > max) {
-      out.push(line);
-      line = word;
-    } else line = next;
-  }
-  if (line) out.push(line);
-  if (out.length > maxLines) {
-    out.length = maxLines;
-    out[maxLines - 1] += "…";
-  }
-  return out;
-}
 
 /** Portrait frame: lyrics scrolling around the current line, or the cover when there are none. */
 function drawFrame(ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, track: Track | null, playing: boolean, lyrics: LyricLine[], offset: number) {

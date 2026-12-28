@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { FileMusic, Heart } from "lucide-react";
+import { Heart } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { useResource } from "@/lib/api";
 import { greeting } from "@/lib/music";
@@ -14,6 +14,8 @@ import { MediaCard, usePlayCollection } from "../music/MediaCard";
 import { MusicSection, ShelfSection } from "../music/MusicSection";
 import { InstallBanner } from "../SplashAndInstall";
 import { Artwork } from "../ui/Artwork";
+import { DailyMixes } from "./MixView";
+import { RecapBanner } from "./Recap";
 import { ErrorState, RailSkeleton, Eq } from "../ui/States";
 
 function TrackCards({ tracks }: { tracks: Track[] }) {
@@ -124,7 +126,10 @@ export function HomeView() {
 
       <Shortcuts />
 
-      {mine.tracks.length > 0 ? (
+      <RecapBanner />
+      <DailyMixes />
+
+      {mine.tracks.length > 0 && (
         <MusicSection
           title="Musik Saya"
           subtitle="Tetap jalan saat layar dikunci"
@@ -136,10 +141,6 @@ export function HomeView() {
         >
           <TrackCards tracks={mine.tracks.slice(0, 20)} />
         </MusicSection>
-      ) : (
-        <button className="btn btn--outline" style={{ marginBottom: 24 }} onClick={() => navigate({ name: "mymusic" })}>
-          <FileMusic size={18} aria-hidden /> Putar file musikmu di latar belakang
-        </button>
       )}
 
       {/* Reserve the slot while loading so later sections don't jump (CLS). */}

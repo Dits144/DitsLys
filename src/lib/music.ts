@@ -4,11 +4,18 @@ export function isPlayable(item: ShelfItem): boolean {
   return item.type === "song" || item.type === "video";
 }
 
+/** Only the artist, from subtitles such as "Lagu • Tulus • 4:10" or "Tulus, 25 jt x ditonton, 5.57". */
+export function cleanArtist(subtitle: string): string {
+  const parts = subtitle.split(/\s+[•·]\s+/);
+  const name = parts.length > 1 && /^(lagu|song|video)$/i.test(parts[0].trim()) ? parts[1] : parts[0];
+  return name.replace(/,\s*[\d.,]+\s*\S*\s*(x\s*)?(ditonton|diputar|views?|plays?)\b.*$/i, "").trim() || subtitle;
+}
+
 export function shelfItemToTrack(item: ShelfItem): Track {
   return {
     id: item.id,
     title: item.title,
-    artist: item.subtitle,
+    artist: cleanArtist(item.subtitle),
     artistId: item.artistId,
     thumbnail: item.thumbnail,
     durationText: item.durationText,

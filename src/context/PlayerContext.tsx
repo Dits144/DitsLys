@@ -12,7 +12,7 @@ import React, {
 } from "react";
 import { AudioEngine } from "@/lib/audioEngine";
 import { isKeptAlive, startKeepAlive, stopKeepAlive } from "@/lib/keepAlive";
-import { endBackgroundLog, logBackground, readBackgroundLog, startBackgroundLog } from "@/lib/backgroundLog";
+import { endBackgroundLog, logBackground, startBackgroundLog } from "@/lib/backgroundLog";
 import {
   isLocal,
   loadLocalMusic,
@@ -133,9 +133,6 @@ interface PlayerContextValue {
   userPlay: () => void;
   /** While iOS has silently stopped the song, a pause tap restarts it instead, unless `final`. */
   userPause: (final?: boolean) => void;
-  /** iPhone: what was tried when the song stayed silent after leaving the app; "" when all went well. */
-  bgReport: string;
-  closeBgReport: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
   seekTo: (sec: number) => void;
@@ -253,8 +250,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytReadyRef = useRef<boolean>(false);
   const audioRef = useRef<AudioEngine | null>(null);
   const keepPlayingRef = useRef<() => void>(() => {});
-  const [bgReport, setBgReport] = useState("");
-  const closeBgReport = useCallback(() => setBgReport(""), []);
   /** iPhone: no restart attempts before this time, so they never cut into one already under way. */
   const checkAfterRef = useRef(0);
   /** iPhone: position at which the song was found silently stopped in the background. */
@@ -914,7 +909,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     let lastTime = 0;
     let bufferingChecks = 0;
     let leftAt = 0;
-    let leftTime = 0;
     let lastTick = 0;
     /** Set while a song is being reloaded: its position passes through 0 without really playing. */
     let reloaded: { id: string; at: number } | null = null;
@@ -1014,14 +1008,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const bgTimer = window.setInterval(keepPlaying, 1200);
     const onHidden = () => {
       if (!document.hidden) {
-        const away = leftAt ? Date.now() - leftAt : 0;
-        const id = currentTrackRef.current?.id;
-        const time = playerRef.current?.playerInfo?.currentTime ?? 0;
-        const silent = stalledAtRef.current !== null || Math.abs(time - leftTime) < 0.5;
         if (leftAt && lastTick && Date.now() - lastTick > 4000) logBackground(`halaman dibekukan ${Math.round((Date.now() - lastTick) / 1000)} detik`);
         endBackgroundLog("kembali ke aplikasi");
         leftAt = 0;
-        if (isIOS() && id && !isLocal(id) && wantPlayRef.current && away > 4000 && silent) setBgReport(readBackgroundLog());
         return;
       }
       bgTriesRef.current = 0;
@@ -1043,7 +1032,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (isIOS() && !isLocal(track.id)) {
         // Compare from here on; iOS pauses the song a moment after this event.
         lastTime = playerRef.current?.playerInfo?.currentTime ?? 0;
-        leftTime = lastTime;
         leftAt = lastTick = Date.now();
         checkAfterRef.current = Date.now() + 450;
         startKeepAlive();
@@ -1509,8 +1497,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       togglePlay,
       userPlay,
       userPause,
-      bgReport,
-      closeBgReport,
       nextTrack,
       prevTrack,
       seekTo,
@@ -1550,7 +1536,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       toggleMute,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [bgReport, closeBgReport, currentTrack, isPlaying, wantsPlay, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, userPlay, userPause, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, deleteLocalTrack, volume, muted, seekBy, setVolume, toggleMute]
+    [currentTrack, isPlaying, wantsPlay, isLoading, playbackNotice, queue, radioQueue, shuffle, repeat, speed, autoplay, sponsorBlock, karaoke, hqMode, sleepMinutesLeft, lyrics, plainLyrics, lyricsSource, lyricsNote, lyricsLoading, lyricOffset, islandToast, favorites, playlists, saved, history, theme, nowPlayingOpen, nowPlayingTab, openNowPlayingTab, playTrack, togglePlay, userPlay, userPause, nextTrack, prevTrack, seekTo, addToQueue, playNextInQueue, removeFromQueue, moveQueueItem, clearQueue, toggleShuffle, cycleRepeat, cycleSpeed, toggleAutoplay, toggleSponsorBlock, toggleKaraoke, toggleHqMode, adjustLyricOffset, resetLyricOffset, showIslandToast, setSleepTimer, isFavorite, toggleFavorite, createPlaylist, renamePlaylist, addTrackToPlaylist, removeTrackFromPlaylist, movePlaylistTrack, deletePlaylist, isSaved, toggleSaved, toggleTheme, refreshLibrary, deleteLocalTrack, volume, muted, seekBy, setVolume, toggleMute]
   );
 
   return (
