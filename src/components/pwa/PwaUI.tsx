@@ -108,10 +108,10 @@ export function InstallGuide() {
             <Step n={4}>Buka DitsLys dari ikon di layar utama.</Step>
           </ol>
           <div className="guide__limits">
-            <strong>Yang perlu diketahui di iPhone:</strong> iOS menghentikan lagu YouTube ketika layar dikunci atau aplikasi
-            ditinggal. Buka widget sebelum keluar, lalu ketuk ▶ di widget kalau lagunya terjeda. Supaya musik pasti tetap
-            jalan, tambahkan file lagumu di Koleksi → Musik Saya. File tersimpan terpisah untuk
-            Safari dan ikon layar utama, jadi tambahkan dari ikon DitsLys.
+            <strong>Yang perlu diketahui di iPhone:</strong> saat kamu balik ke Home, suara bisa putus sebentar lalu
+            lanjut sendiri. Kalau masih diam setelah 15 detik, ketuk ▶ di layar kunci. Hasilnya bisa berbeda di tiap versi
+            iOS. File lagumu sendiri di Koleksi → Musik Saya diputar tanpa putus. File tersimpan terpisah untuk Safari dan
+            ikon layar utama, jadi tambahkan dari ikon DitsLys.
           </div>
         </div>
       ) : (

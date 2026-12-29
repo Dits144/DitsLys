@@ -5,6 +5,7 @@ import { Check, Maximize2, Pause, Play, SkipBack, SkipForward } from "lucide-rea
 import { formatTime, usePlayer, useProgressSelector } from "@/context/PlayerContext";
 import { useAppUI } from "../AppUI";
 import { Artwork } from "../ui/Artwork";
+import { useActiveLyricIndex } from "./LyricsView";
 
 /**
  * In-app "Dynamic Island" for phones.
@@ -15,7 +16,7 @@ import { Artwork } from "../ui/Artwork";
  * - Everywhere else (Android, notch iPhones, browser tabs): a floating pill under the
  *   status bar.
  *
- * States: compact (artwork + equaliser), toast (short confirmations), expanded (controls).
+ * States: compact (artwork + live lyric line when the song has one + equaliser), toast (short confirmations), expanded (controls).
  * This lives inside the app; the system-level island/notification comes from Media Session.
  */
 
@@ -69,9 +70,22 @@ function Bars({ playing }: { playing: boolean }) {
   );
 }
 
+/** The line being sung; the title fills intros and instrumental parts. */
+function IslandLyric({ title }: { title: string }) {
+  const { lyrics } = usePlayer();
+  const active = useActiveLyricIndex();
+  const text = (active >= 0 && lyrics[active]?.text.trim()) || title;
+  return (
+    <span key={`${active}-${text}`} className="island__lyric">
+      {text}
+    </span>
+  );
+}
+
 export function DynamicIsland() {
   const {
     currentTrack,
+    lyrics,
     isPlaying,
     togglePlay,
     nextTrack,
@@ -89,6 +103,7 @@ export function DynamicIsland() {
   const enabled = prefs.island && isMobile && !nowPlayingOpen && !karaokeOpen;
   const mode: Mode = expanded ? "expanded" : islandToast ? "toast" : "compact";
   const visible = enabled && (Boolean(currentTrack) || Boolean(islandToast));
+  const live = Boolean(currentTrack) && lyrics.length > 0;
 
   // Collapse after a few seconds without interaction, on outside tap, or on Escape.
   const armIdle = () => {
@@ -121,11 +136,12 @@ export function DynamicIsland() {
   useEffect(() => {
     const root = document.documentElement;
     if (visible && !hug) root.dataset.island = "float";
+    else if (visible && live) root.dataset.island = "hug-live";
     else delete root.dataset.island;
     return () => {
       delete root.dataset.island;
     };
-  }, [visible, hug]);
+  }, [visible, hug, live]);
 
   // Swipe up on the expanded island to collapse it.
   const startY = useRef<number | null>(null);
@@ -135,7 +151,7 @@ export function DynamicIsland() {
   return (
     <div
       ref={ref}
-      className={`island island--${mode} ${hug ? "island--hug" : "island--float"}`}
+      className={`island island--${mode} ${hug ? "island--hug" : "island--float"} ${live ? "island--live" : ""}`}
       onPointerDown={(e) => {
         startY.current = e.clientY;
         if (expanded) armIdle();
@@ -162,7 +178,7 @@ export function DynamicIsland() {
           aria-expanded={false}
         >
           <Artwork src={currentTrack.thumbnail} className="island__art-sm" size={24} />
-          <span className="island__spacer" />
+          {live ? <IslandLyric title={currentTrack.title} /> : <span className="island__spacer" />}
           <Bars playing={isPlaying} />
         </button>
       )}

@@ -3328,6 +3328,9 @@ a {
 
 .island--compact.island--float { width: 168px; height: 36px; border-radius: 18px; }
 .island--compact.island--hug { width: 232px; height: 37px; border-radius: 18.5px; }
+/* Live lyrics: beside the artwork on the floating pill, below the camera on a hardware island. */
+.island--compact.island--live.island--float { width: min(344px, calc(100vw - 24px)); }
+.island--compact.island--live.island--hug { width: min(320px, calc(100vw - 24px)); height: 68px; border-radius: 28px; }
 .island--toast.island--float { width: min(320px, calc(100vw - 32px)); height: 40px; border-radius: 20px; }
 .island--toast.island--hug { width: min(320px, calc(100vw - 24px)); height: 76px; border-radius: 30px; }
 .island--expanded.island--float { width: min(372px, calc(100vw - 16px)); height: 176px; border-radius: 28px; }
@@ -3361,6 +3364,24 @@ a {
 
 .island__spacer {
   flex: 1;
+}
+
+.island__lyric {
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-13);
+  font-weight: 700;
+  animation: island-in 220ms ease both;
+}
+
+.island--hug.island--live .island__compact {
+  align-items: flex-end;
+  padding: 0 16px 9px 12px;
 }
 
 .island__eq {
@@ -3552,6 +3573,19 @@ a {
   }
 
   [data-island="float"] .mobile-top + .main__content {
+    padding-top: 0;
+  }
+
+  /* The live island reaches 79px down; the hardware one alone fits the safe area. */
+  [data-island="hug-live"] .main__content {
+    padding-top: max(calc(var(--safe-top) + 16px), 92px);
+  }
+
+  [data-island="hug-live"] .mobile-top {
+    padding-top: max(calc(var(--safe-top) + 8px), 84px);
+  }
+
+  [data-island="hug-live"] .mobile-top + .main__content {
     padding-top: 0;
   }
 }

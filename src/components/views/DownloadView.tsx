@@ -39,7 +39,7 @@ const CARDS: Card[] = [
     title: "iPhone & iPad",
     icon: <Apple size={28} aria-hidden />,
     lead: "Lewat Safari: tambahkan ke Layar Utama, lalu buka dari ikonnya.",
-    points: ["Tanpa App Store", "Layar penuh, tanpa bilah browser", "Musik Saya tetap jalan saat layar dikunci"],
+    points: ["Tanpa App Store", "Layar penuh, tanpa bilah browser", "Lagu lanjut saat kamu balik ke Home"],
   },
 ];
 
@@ -177,8 +177,8 @@ export function DownloadView() {
             <summary>Kenapa di iPhone harus lewat Safari?</summary>
             <p>
               Apple hanya mengizinkan aplikasi web dipasang dari tombol Bagikan di Safari (dan di iOS terbaru juga dari Chrome dan
-              Edge). Saat dipasang, iOS menghentikan suara ketika layar dikunci. Supaya musik tetap jalan, tambahkan file
-              lagumu di Musik Saya.
+              Edge). Setelah dipasang, buka DitsLys dari ikonnya. Saat kamu balik ke Home, suara bisa putus sebentar lalu
+              lanjut sendiri.
             </p>
           </details>
           <details className="dl__faq">
